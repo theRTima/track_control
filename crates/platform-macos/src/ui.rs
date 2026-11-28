@@ -179,6 +179,16 @@ define_class!(
     unsafe impl NSObjectProtocol for AppDelegate {}
 
     unsafe impl NSApplicationDelegate for AppDelegate {
+        #[unsafe(method(applicationDidBecomeActive:))]
+        fn did_become_active(&self, _app: &NSApplication) {
+            // The permission can be granted in System Settings while the window
+            // is open; refreshing here takes the notice away without a relaunch.
+            if std::env::var("TRACKCONTROL_DEBUG").as_deref() == Ok("1") {
+                eprintln!("ui: became active, checking the notice");
+            }
+            refresh_notice();
+        }
+
         #[unsafe(method(applicationShouldHandleReopen:hasVisibleWindows:))]
         fn should_handle_reopen(&self, _app: &NSApplication, _flag: bool) -> bool {
             if !UI.with(|ui| ui.borrow().icon_visible) {
@@ -385,6 +395,9 @@ fn open_settings_window() {
     let Some(mtm) = MainThreadMarker::new() else {
         return;
     };
+    // A window built before the permission was granted would still show its
+    // notice; rebuild it first so what opens matches what is allowed.
+    refresh_notice();
     let Some(actions) = UI.with(|ui| ui.borrow().actions.clone()) else {
         return;
     };
