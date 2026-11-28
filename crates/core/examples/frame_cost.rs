@@ -7,7 +7,8 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
-use trackcontrol_core::{Frame, Recognizer, SwipeEvent, TouchPoint};
+use trackcontrol_core::recognizer::Recognizer;
+use trackcontrol_core::types::{Frame, SwipeEvent, TouchPoint};
 
 struct Counting;
 

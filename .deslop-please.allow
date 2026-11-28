@@ -1,0 +1,9 @@
+# Existing architectural debt suppressed by `deslop-please --allow`.
+# Fixing an entry here never fails CI; new issues not listed here fail.
+#
+# `trackcontrol_core` is a library crate with eight public types; the platform
+# and app crates use 27 of its functions, and the rule wants a module to show no
+# more than it hides, which suits deep app modules rather than a small crate
+# whose interface is deliberately its whole API. Kept as debt instead of
+# fattening the interface with calls that exist only to satisfy the count.
+shallow-module trackcontrol_core

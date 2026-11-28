@@ -21,7 +21,8 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{NSObjectProtocol, NSPoint, NSRect, NSSize, NSString, NSURL};
 
-use trackcontrol_core::{Action, Settings, SettingsHandle, Side};
+use trackcontrol_core::settings::{Settings, SettingsHandle};
+use trackcontrol_core::types::{Action, Side};
 
 use crate::system;
 

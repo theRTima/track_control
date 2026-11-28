@@ -4,7 +4,8 @@
 use std::ffi::{c_char, c_double, c_void, CStr, CString};
 use std::ptr::null;
 
-use trackcontrol_core::{Action, Settings, Side};
+use trackcontrol_core::settings::Settings;
+use trackcontrol_core::types::{Action, Side};
 
 type CFStringRef = *const c_void;
 type CFTypeRef = *const c_void;

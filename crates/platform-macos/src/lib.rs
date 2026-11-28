@@ -12,7 +12,8 @@ use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::Sender;
 use std::sync::Arc;
 
-use trackcontrol_core::{Controls, Frame};
+use trackcontrol_core::runner::Controls;
+use trackcontrol_core::types::Frame;
 
 pub struct MacPlatform {
     bridge: Option<multitouch::Bridge>,

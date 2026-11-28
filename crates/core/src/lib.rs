@@ -9,7 +9,5 @@ pub mod runner;
 pub mod settings;
 pub mod types;
 
-pub use recognizer::{Recognizer, Tuning};
-pub use runner::{ActionRunner, Controls};
-pub use settings::{Settings, SettingsHandle};
-pub use types::{Action, Frame, Side, SwipeEvent, TouchPoint, MAX_CONTACTS};
+// No re-export façade: each item is used through the module that defines it,
+// so it is clear where to look and no module pretends to be the whole crate.

@@ -43,16 +43,6 @@ impl Frame {
     pub fn points(&self) -> &[TouchPoint] {
         &self.points[..self.count as usize]
     }
-
-    pub fn is_empty(&self) -> bool {
-        self.count == 0
-    }
-}
-
-impl Default for Frame {
-    fn default() -> Self {
-        Self::new()
-    }
 }
 
 /// The four edges a gesture can start from.

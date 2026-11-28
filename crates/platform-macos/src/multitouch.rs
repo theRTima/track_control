@@ -6,7 +6,7 @@ use std::ptr::null_mut;
 use std::sync::atomic::{AtomicPtr, Ordering};
 use std::sync::mpsc::Sender;
 
-use trackcontrol_core::{Frame, TouchPoint};
+use trackcontrol_core::types::{Frame, TouchPoint};
 
 #[repr(C)]
 #[derive(Clone, Copy)]

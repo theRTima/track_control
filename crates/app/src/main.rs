@@ -10,7 +10,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
-use trackcontrol_core::{ActionRunner, Controls, Recognizer, Settings, SettingsHandle, SwipeEvent};
+use trackcontrol_core::recognizer::Recognizer;
+use trackcontrol_core::runner::{ActionRunner, Controls};
+use trackcontrol_core::settings::{Settings, SettingsHandle};
+use trackcontrol_core::types::SwipeEvent;
 use trackcontrol_platform_macos::{defaults, ui, MacPlatform};
 
 const WATCHDOG: Duration = Duration::from_millis(500);

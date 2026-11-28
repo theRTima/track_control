@@ -1,7 +1,7 @@
 //! Round-trips the `com.rtima.trackcontrol` defaults:
 //! `cargo run -p trackcontrol-platform-macos --example defaults`
 
-use trackcontrol_core::{Action, Side};
+use trackcontrol_core::types::{Action, Side};
 use trackcontrol_platform_macos::defaults;
 
 fn main() {

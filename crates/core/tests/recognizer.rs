@@ -1,6 +1,7 @@
 //! The behaviour that was pinned by `Tests/SelfTest/main.swift`, case by case.
 
-use trackcontrol_core::{Recognizer, Side, SwipeEvent, Tuning, TouchPoint};
+use trackcontrol_core::recognizer::{Recognizer, Tuning};
+use trackcontrol_core::types::{Side, SwipeEvent, TouchPoint};
 
 fn finger(x: f32, y: f32) -> TouchPoint {
     TouchPoint::new(x, y)
