@@ -1,5 +1,5 @@
 //! Contact frames from the private `MultitouchSupport.framework`, loaded at
-//! runtime with `dlopen`, exactly like the Swift bridge.
+//! runtime with `dlopen`.
 
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::ptr::null_mut;
@@ -22,7 +22,7 @@ pub struct MtVector {
     velocity: MtPoint,
 }
 
-/// Layout must match `MTTouch` in the framework (and `MTTouch` in the Swift bridge).
+/// Layout must match `MTTouch` in the framework.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct MtTouch {

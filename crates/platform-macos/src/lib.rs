@@ -1,5 +1,4 @@
-//! macOS backend: the same system calls the Swift app makes, behind the core's
-//! `Controls` trait.
+//! macOS backend: the system calls behind the core's `Controls` trait.
 
 pub mod audio;
 pub mod defaults;
