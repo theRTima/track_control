@@ -49,16 +49,16 @@ type TapCallback =
     unsafe extern "C" fn(proxy: *mut c_void, kind: u32, event: *mut c_void, refcon: *mut c_void)
         -> *mut c_void;
 
+/// The tap itself; the "is a gesture running" flag belongs to the platform and
+/// is shared with it, so nothing outside needs to know this type's state.
 pub struct Suppressor {
-    active: Arc<AtomicBool>,
     run_loop: *mut c_void,
     thread: Option<JoinHandle<()>>,
 }
 
 impl Suppressor {
-    pub fn start() -> Option<Self> {
-        let active = Arc::new(AtomicBool::new(false));
-        let flag = active.clone();
+    pub fn start(active: Arc<AtomicBool>) -> Option<Self> {
+        let flag = active;
         // A raw pointer is not Send; the address travels as a number.
         let (ready_tx, ready_rx) = std::sync::mpsc::channel::<usize>();
 
@@ -103,15 +103,9 @@ impl Suppressor {
             return None;
         }
         Some(Self {
-            active,
             run_loop,
             thread: Some(thread),
         })
-    }
-
-    /// Called by the gesture loop: `true` while a swipe is in progress.
-    pub fn set_active(&self, value: bool) {
-        self.active.store(value, Ordering::SeqCst);
     }
 
     pub fn stop(&mut self) {

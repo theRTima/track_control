@@ -22,7 +22,6 @@ pub const DEFAULT_ACTIONS: [Action; 4] = [
 #[derive(Clone, Debug)]
 pub struct Settings {
     edge_zone: f32,
-    show_menu_bar_icon: bool,
     actions: [Action; 4],
 }
 
@@ -30,7 +29,6 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             edge_zone: DEFAULT_EDGE_ZONE,
-            show_menu_bar_icon: true,
             actions: DEFAULT_ACTIONS,
         }
     }
@@ -43,14 +41,6 @@ impl Settings {
 
     pub fn set_edge_zone(&mut self, value: f32) {
         self.edge_zone = value.clamp(MIN_EDGE_ZONE, MAX_EDGE_ZONE);
-    }
-
-    pub fn show_menu_bar_icon(&self) -> bool {
-        self.show_menu_bar_icon
-    }
-
-    pub fn set_show_menu_bar_icon(&mut self, value: bool) {
-        self.show_menu_bar_icon = value;
     }
 
     pub fn action(&self, side: Side) -> Action {
@@ -78,7 +68,6 @@ impl Settings {
                         settings.set_edge_zone(zone);
                     }
                 }
-                "show_menu_bar_icon" => settings.show_menu_bar_icon = value == "true",
                 _ => {
                     if let Some(name) = key.strip_prefix("action.") {
                         if let Some(side) = Side::ALL.into_iter().find(|s| s.key() == name) {
@@ -104,7 +93,6 @@ impl Settings {
 impl fmt::Display for Settings {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         writeln!(f, "edge_zone={}", self.edge_zone)?;
-        writeln!(f, "show_menu_bar_icon={}", self.show_menu_bar_icon)?;
         for side in Side::ALL {
             writeln!(f, "action.{}={}", side.key(), self.action(side).key())?;
         }

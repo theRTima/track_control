@@ -107,8 +107,10 @@ unsafe fn copy_value(key: &str) -> Option<CFTypeRef> {
 }
 
 /// Reads the domain; `None` when the Swift app never wrote anything.
-pub fn load() -> Option<Settings> {
+/// The menu bar icon is UI state, so it comes back separately.
+pub fn load() -> Option<(Settings, bool)> {
     let mut settings = Settings::default();
+    let mut icon_visible = true;
     let mut found = false;
 
     if let Some(value) = unsafe { copy_value(KEY_EDGE_ZONE) } {
@@ -120,7 +122,7 @@ pub fn load() -> Option<Settings> {
     }
     if let Some(value) = unsafe { copy_value(KEY_MENU_ICON) } {
         if let Some(visible) = unsafe { boolean_of(value) } {
-            settings.set_show_menu_bar_icon(visible);
+            icon_visible = visible;
             found = true;
         }
         unsafe { CFRelease(value) };
@@ -137,7 +139,7 @@ pub fn load() -> Option<Settings> {
             unsafe { CFRelease(value) };
         }
     }
-    found.then_some(settings)
+    found.then_some((settings, icon_visible))
 }
 
 fn set_string(key: &str, value: &str) {
@@ -180,9 +182,9 @@ fn set_bool(key: &str, value: bool) {
 }
 
 /// Writes every value, then flushes the domain.
-pub fn save(settings: &Settings) {
+pub fn save(settings: &Settings, icon_visible: bool) {
     set_double(KEY_EDGE_ZONE, settings.edge_zone() as f64);
-    set_bool(KEY_MENU_ICON, settings.show_menu_bar_icon());
+    set_bool(KEY_MENU_ICON, icon_visible);
     for side in Side::ALL {
         set_string(
             &format!("action.{}", side.key()),

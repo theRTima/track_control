@@ -32,7 +32,7 @@ impl Default for Tuning {
 
 #[derive(Debug, Default)]
 pub struct Recognizer {
-    pub tuning: Tuning,
+    tuning: Tuning,
     active_side: Option<Side>,
     last_along: f32,
     anchor_perpendicular: f32,
@@ -47,6 +47,13 @@ impl Recognizer {
             tuning,
             ..Default::default()
         }
+    }
+
+    /// Sets how close to an edge the fingers have to start. The hug distance is
+    /// half of the zone, which is the proportion the app has always used.
+    pub fn set_edge_zone(&mut self, zone: f32) {
+        self.tuning.start_zone = zone;
+        self.tuning.edge_hug = zone / 2.0;
     }
 
     pub fn reset(&mut self) {

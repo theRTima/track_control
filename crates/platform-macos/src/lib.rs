@@ -8,20 +8,26 @@ pub mod ui;
 pub mod scroll;
 pub mod system;
 
+use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::Sender;
+use std::sync::Arc;
 
 use trackcontrol_core::{Controls, TouchPoint};
 
 pub struct MacPlatform {
     bridge: Option<multitouch::Bridge>,
     suppressor: Option<scroll::Suppressor>,
+    /// Handed in by the caller: it says when a swipe runs, and the scroll tap
+    /// reads it. The platform never exposes the flag, only uses it.
+    gesture_active: Arc<AtomicBool>,
 }
 
 impl MacPlatform {
-    pub fn new() -> Self {
+    pub fn new(gesture_active: Arc<AtomicBool>) -> Self {
         Self {
             bridge: None,
             suppressor: None,
+            gesture_active,
         }
     }
 
@@ -35,15 +41,9 @@ impl MacPlatform {
     /// app still runs, scrolling just goes through during a swipe.
     pub fn start_scroll_suppression(&mut self) -> bool {
         if self.suppressor.is_none() {
-            self.suppressor = scroll::Suppressor::start();
+            self.suppressor = scroll::Suppressor::start(self.gesture_active.clone());
         }
         self.suppressor.is_some()
-    }
-
-    pub fn set_gesture_active(&self, active: bool) {
-        if let Some(suppressor) = &self.suppressor {
-            suppressor.set_active(active);
-        }
     }
 
     pub fn accessibility_granted() -> bool {
@@ -60,11 +60,7 @@ impl MacPlatform {
     }
 }
 
-impl Default for MacPlatform {
-    fn default() -> Self {
-        Self::new()
-    }
-}
+
 
 impl Controls for MacPlatform {
     fn display_brightness(&mut self) -> Option<f32> {

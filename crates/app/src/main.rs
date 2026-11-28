@@ -6,6 +6,7 @@
 
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, RecvTimeoutError};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -18,8 +19,14 @@ fn main() {
     match std::env::args().nth(1).as_deref() {
         Some("--probe") => probe(),
         Some("--settings") => print_settings(),
-        Some("--ui-check") => ui::check(load_settings()),
-        Some("--headless") => gestures(Arc::new(Mutex::new(load_settings()))),
+        Some("--ui-check") => {
+            let (settings, icon_visible) = load_settings();
+            ui::check(settings, icon_visible);
+        }
+        Some("--headless") => {
+            let (settings, _) = load_settings();
+            gestures(Arc::new(Mutex::new(settings)));
+        }
         Some("--help" | "-h") => usage(),
         None => run_app(),
         Some(other) => {
@@ -44,16 +51,16 @@ fn usage() {
 
 /// The Swift app keeps its settings in `com.rtima.trackcontrol`; use those when
 /// they exist, and fall back to the file the Rust build writes.
-fn load_settings() -> Settings {
-    defaults::load().unwrap_or_else(|| Settings::load(&settings_path()))
+fn load_settings() -> (Settings, bool) {
+    defaults::load().unwrap_or_else(|| (Settings::load(&settings_path()), true))
 }
 
-fn save_settings(settings: &Settings) {
+fn save_settings(settings: &Settings, icon_visible: bool) {
     let path = settings_path();
     if let Err(error) = settings.save(&path) {
         eprintln!("settings: cannot write {}: {error}", path.display());
     }
-    defaults::save(settings);
+    defaults::save(settings, icon_visible);
 }
 
 fn settings_path() -> PathBuf {
@@ -74,10 +81,14 @@ fn print_settings() {
 
 fn probe() {
     println!("accessibility granted: {}", MacPlatform::accessibility_granted());
-    println!("display brightness: {:?}", MacPlatform::new().display_brightness());
+    let gesture_active = Arc::new(AtomicBool::new(false));
+    println!(
+        "display brightness: {:?}",
+        MacPlatform::new(gesture_active.clone()).display_brightness()
+    );
 
     let (tx, rx) = channel();
-    let mut platform = MacPlatform::new();
+    let mut platform = MacPlatform::new(gesture_active);
     if !platform.start_touches(tx) {
         println!("trackpad: not available");
         return;
@@ -104,8 +115,8 @@ fn probe() {
 
 /// Menu bar app: the gesture loop on a worker thread, AppKit on the main one.
 fn run_app() {
-    let settings = load_settings();
-    save_settings(&settings);
+    let (settings, icon_visible) = load_settings();
+    save_settings(&settings, icon_visible);
     let shared = Arc::new(Mutex::new(settings));
 
     let worker = shared.clone();
@@ -114,12 +125,15 @@ fn run_app() {
         .spawn(move || gestures(worker))
         .expect("gesture thread");
 
-    let saver: ui::Saver = Arc::new(|settings: &Settings| save_settings(settings));
-    ui::start(shared, saver);
+    let saver: ui::Saver = Arc::new(|settings: &Settings, icon_visible: bool| {
+        save_settings(settings, icon_visible)
+    });
+    ui::start(shared, icon_visible, saver);
 }
 
 fn gestures(shared: Arc<Mutex<Settings>>) {
-    let mut platform = MacPlatform::new();
+    let gesture_active = Arc::new(AtomicBool::new(false));
+    let mut platform = MacPlatform::new(gesture_active.clone());
     let (tx, rx) = channel();
     if !platform.start_touches(tx) {
         eprintln!("trackpad: not available");
@@ -146,8 +160,7 @@ fn gestures(shared: Arc<Mutex<Settings>>) {
             Ok(points) => {
                 last_frame = Instant::now();
                 let settings = shared.lock().map(|s| s.clone()).unwrap_or_default();
-                recognizer.tuning.start_zone = settings.edge_zone();
-                recognizer.tuning.edge_hug = settings.edge_zone() / 2.0;
+                recognizer.set_edge_zone(settings.edge_zone());
 
                 if std::env::var("TRACKCONTROL_DEBUG").as_deref() == Ok("1") {
                     eprintln!("frame: {} contact(s)", points.len());
@@ -155,14 +168,14 @@ fn gestures(shared: Arc<Mutex<Settings>>) {
                 for event in recognizer.process(&points) {
                     match event {
                         SwipeEvent::Began(side) => {
-                            platform.set_gesture_active(true);
+                            gesture_active.store(true, Ordering::SeqCst);
                             runner.began(side, &settings, &mut platform);
                         }
                         SwipeEvent::Changed(side, delta) => {
                             runner.changed(side, delta, &mut platform);
                         }
                         SwipeEvent::Ended(_) | SwipeEvent::Cancelled => {
-                            platform.set_gesture_active(false);
+                            gesture_active.store(false, Ordering::SeqCst);
                             runner.ended();
                         }
                     }
@@ -173,7 +186,7 @@ fn gestures(shared: Arc<Mutex<Settings>>) {
                 // leaving scrolling blocked forever.
                 if recognizer.is_active() && last_frame.elapsed() > WATCHDOG {
                     recognizer.reset();
-                    platform.set_gesture_active(false);
+                    gesture_active.store(false, Ordering::SeqCst);
                     runner.ended();
                 }
             }

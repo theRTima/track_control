@@ -25,8 +25,9 @@ use trackcontrol_core::{Action, Settings, Side};
 
 use crate::system;
 
-/// How the settings are persisted; the app decides (defaults + file).
-pub type Saver = Arc<dyn Fn(&Settings) + Send + Sync>;
+/// How the settings are persisted; the app decides (defaults + file). The menu
+/// bar icon travels with them because it lives in the same preferences.
+pub type Saver = Arc<dyn Fn(&Settings, bool) + Send + Sync>;
 
 struct SharedSettings {
     settings: Arc<Mutex<Settings>>,
@@ -39,7 +40,8 @@ fn with_settings<R>(body: impl FnOnce(&mut Settings) -> R) -> Option<R> {
     let shared = SHARED.get()?;
     let mut guard = shared.settings.lock().ok()?;
     let result = body(&mut guard);
-    (shared.save)(&guard);
+    let icon_visible = UI.with(|ui| ui.borrow().icon_visible);
+    (shared.save)(&guard, icon_visible);
     Some(result)
 }
 
@@ -61,6 +63,8 @@ struct Ui {
     actions: Option<Retained<Actions>>,
     /// Whether the current window was built with the Accessibility notice.
     notice_shown: bool,
+    /// Whether the menu bar icon is shown; UI state, not gesture config.
+    icon_visible: bool,
 }
 
 thread_local! {
@@ -135,7 +139,16 @@ define_class!(
         fn icon_toggled(&self, sender: *mut AnyObject) {
             let button: &NSButton = unsafe { &*(sender as *const NSButton) };
             let visible = unsafe { button.state() } == NSControlStateValueOn;
-            with_settings(|settings| settings.set_show_menu_bar_icon(visible));
+            UI.with(|ui| {
+                let mut ui = ui.borrow_mut();
+                ui.icon_visible = visible;
+            });
+            let icon_visible = UI.with(|ui| ui.borrow().icon_visible);
+            if let Some(shared) = SHARED.get() {
+                if let Ok(guard) = shared.settings.lock() {
+                    (shared.save)(&guard, icon_visible);
+                }
+            }
             apply_menu_bar_visibility();
         }
 
@@ -169,7 +182,7 @@ define_class!(
     unsafe impl NSApplicationDelegate for AppDelegate {
         #[unsafe(method(applicationShouldHandleReopen:hasVisibleWindows:))]
         fn should_handle_reopen(&self, _app: &NSApplication, _flag: bool) -> bool {
-            if read_settings(|settings| !settings.show_menu_bar_icon()).unwrap_or(false) {
+            if !UI.with(|ui| ui.borrow().icon_visible) {
                 open_settings_window();
             }
             true
@@ -188,11 +201,12 @@ impl AppDelegate {
 /// Builds the menu bar item and the settings window without running the app,
 /// and prints what came out. Used by `trackcontrol --ui-check`, since a headless
 /// session cannot look at the screen.
-pub fn check(settings: Settings) {
+pub fn check(settings: Settings, icon_visible: bool) {
     let _ = SHARED.set(Arc::new(SharedSettings {
         settings: Arc::new(Mutex::new(settings)),
-        save: Arc::new(|_| {}),
+        save: Arc::new(|_, _| {}),
     }));
+    UI.with(|ui| ui.borrow_mut().icon_visible = icon_visible);
     let mtm = MainThreadMarker::new().expect("ui must be checked on the main thread");
     let app = NSApplication::sharedApplication(mtm);
     unsafe { app.setActivationPolicy(NSApplicationActivationPolicy::Accessory) };
@@ -223,8 +237,9 @@ pub fn check(settings: Settings) {
     let notice_hidden = unsafe { built.notice.isHidden() };
     println!("notice hidden: {notice_hidden}");
 }
-pub fn start(settings: Arc<Mutex<Settings>>, save: Saver) {
+pub fn start(settings: Arc<Mutex<Settings>>, icon_visible: bool, save: Saver) {
     let _ = SHARED.set(Arc::new(SharedSettings { settings, save }));
+    UI.with(|ui| ui.borrow_mut().icon_visible = icon_visible);
 
     let mtm = MainThreadMarker::new().expect("ui::start must run on the main thread");
     let app = NSApplication::sharedApplication(mtm);
@@ -240,7 +255,7 @@ pub fn start(settings: Arc<Mutex<Settings>>, save: Saver) {
     build_status_item(mtm, &actions);
     apply_menu_bar_visibility();
 
-    if read_settings(|settings| !settings.show_menu_bar_icon()).unwrap_or(false) {
+    if !UI.with(|ui| ui.borrow().icon_visible) {
         open_settings_window();
     }
 
@@ -301,7 +316,7 @@ fn build_status_item(mtm: MainThreadMarker, actions: &Retained<Actions>) {
 }
 
 fn apply_menu_bar_visibility() {
-    let visible = read_settings(|settings| settings.show_menu_bar_icon()).unwrap_or(true);
+    let visible = UI.with(|ui| ui.borrow().icon_visible);
     let actions = UI.with(|ui| ui.borrow().actions.clone());
     let Some(actions) = actions else { return };
     let Some(mtm) = MainThreadMarker::new() else { return };
@@ -478,7 +493,7 @@ fn build_settings_window(mtm: MainThreadMarker, actions: &Retained<Actions>) -> 
             mtm,
         )
     };
-    let visible = read_settings(|settings| settings.show_menu_bar_icon()).unwrap_or(true);
+    let visible = UI.with(|ui| ui.borrow().icon_visible);
     unsafe {
         checkbox.setFrame(NSRect::new(NSPoint::new(18.0, y), NSSize::new(width - 36.0, 22.0)));
         checkbox.setState(if visible { NSControlStateValueOn } else { NSControlStateValueOff });
