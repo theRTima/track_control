@@ -1,3 +1,10 @@
+> **Ветка `linux`** — то же приложение для Linux: контакты берутся из `evdev`,
+> трекпад захватывается на время свайпа, чтобы композитор не получал прокрутку,
+> яркость — через `/sys/class/backlight` и `/sys/class/leds`, громкость — через
+> `wpctl`, `pactl` или `amixer`. Строки меню здесь нет, поэтому приложение
+> работает демоном с файлом настроек. Код проверен типами под
+> `x86_64-unknown-linux-gnu`, но на живой Linux-машине ещё не запускался.
+
 <p align="center">
   <img src="Resources/AppIcon.png" width="200" alt="Track Control">
 </p>
@@ -46,47 +53,56 @@
 
 ## Сборка
 
-Нужны macOS 14 или новее, Xcode Command Line Tools для линковки
-(`xcode-select --install`) и инструменты Rust (1.75 или новее, через rustup).
-Полная установка Xcode не требуется.
+Нужны только инструменты Rust (1.75 или новее) и заголовки ядра, которые
+приходят с `libc`. Устройства `evdev` обычно принадлежат группе `input`, поэтому
+пользователь должен быть в ней, чтобы читать трекпад:
 
 ```sh
-./scripts/build-app.sh          # arm64 и x86_64 в build/<arch>/TrackControl.app
-open build/arm64/TrackControl.app
-
-# чтобы оставить приложение на каждый день:
-ditto build/arm64/TrackControl.app /Applications/TrackControl.app
+sudo usermod -aG input "$USER"     # затем выйти и войти снова
+cargo build --release
+./target/release/trackcontrol --probe   # что видит платформенный слой
+./target/release/trackcontrol           # запустить демон
 ```
-
-Скрипт собирает по одному бандлу на архитектуру, срезает символы и подписывает
-локальным сертификатом, если он есть, — поэтому разрешение Accessibility
-сохраняется между пересборками. `TRACKCONTROL_ARCHS=arm64` собирает только один
-срез.
-
-Для образов дисков, которые раздают:
-
-```sh
-./scripts/make-dmg.sh     # -> build/TrackControl-<version>-arm64.dmg
-                          #    build/TrackControl-<version>-x86_64.dmg
-```
-
-Один образ на архитектуру, чтобы загрузка соответствовала Mac. В каждом лежит
-копия приложения только для одной архитектуры; скрипт не завершится, если внутри
-образа окажется не тот срез, не та версия или подпись не пройдёт проверку.
-
-Версия берётся из `[workspace.package] version` в `Cargo.toml`. В образах лежат
-копии приложения с ad-hoc подписью, потому что локальный сертификат разработки
-доверенный только на машине, где он создан.
 
 ## Запуск
 
 ```sh
-cargo run                          # значок в строке меню и окно настроек
-cargo run -- --headless            # только жесты, без интерфейса
-cargo run -- --probe               # что видит платформенный слой, пять секунд
-cargo run -- --ui-check            # собрать интерфейс, напечатать состав, выйти
-cargo run -- --settings            # напечатать файл настроек
+cargo run                     # цикл жестов, настройки из ~/.config/trackcontrol/settings.conf
+cargo run -- --probe          # устройства, яркость и пять секунд кадров контактов
+cargo run -- --settings       # файл настроек и его путь
 ```
+
+Юнит для пользовательской сессии systemd:
+
+```ini
+# ~/.config/systemd/user/trackcontrol.service
+[Unit]
+Description=Track Control
+
+[Service]
+ExecStart=%h/.cargo/bin/trackcontrol
+Restart=on-failure
+
+[Install]
+WantedBy=default.target
+```
+
+```sh
+systemctl --user enable --now trackcontrol
+```
+
+Формат файла настроек тот же, что в сборке для macOS:
+
+```ini
+edge_zone=0.12
+action.left=volume
+action.right=displayBrightness
+action.top=keyboardBrightness
+action.bottom=none
+```
+
+После сохранения демон перечитывает файл на ближайшем холостом такте, без
+перезапуска.
 
 ## Разрешения
 

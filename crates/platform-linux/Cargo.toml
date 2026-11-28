@@ -1,0 +1,10 @@
+[package]
+name = "trackcontrol-platform-linux"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Linux backend: evdev contacts, sysfs backlights, PipeWire volume"
+
+[dependencies]
+trackcontrol-core = { path = "../core" }
+libc = "0.2"

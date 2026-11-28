@@ -11,4 +11,4 @@ path = "src/main.rs"
 
 [dependencies]
 trackcontrol-core = { path = "../core" }
-trackcontrol-platform-macos = { path = "../platform-macos" }
+trackcontrol-platform-linux = { path = "../platform-linux" }

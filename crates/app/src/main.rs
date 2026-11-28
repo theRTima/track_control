@@ -1,20 +1,19 @@
-//! Track Control: gestures on the trackpad edges, in Rust.
+//! Track Control on Linux: swipes on the trackpad edges change system settings.
 //!
-//! By default the daemon runs together with the menu bar item and the settings
-//! window. `--headless` runs only the daemon, `--probe` prints what the platform
-//! layer can see, `--settings` shows the settings file.
+//! There is no menu bar to put an icon in, so the app is a daemon. `--probe`
+//! prints what the platform layer can see, `--settings` prints the settings file,
+//! and without an argument it runs the gesture loop.
 
-use std::path::PathBuf;
-use std::sync::mpsc::{channel, RecvTimeoutError};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::mpsc::{channel, RecvTimeoutError};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use trackcontrol_core::recognizer::Recognizer;
 use trackcontrol_core::runner::{ActionRunner, Controls};
-use trackcontrol_core::settings::{Settings, SettingsHandle};
+use trackcontrol_core::settings::Settings;
 use trackcontrol_core::types::SwipeEvent;
-use trackcontrol_platform_macos::{defaults, ui, MacPlatform};
+use trackcontrol_platform_linux::{settings_path, LinuxPlatform};
 
 const WATCHDOG: Duration = Duration::from_millis(500);
 
@@ -22,55 +21,22 @@ fn main() {
     match std::env::args().nth(1).as_deref() {
         Some("--probe") => probe(),
         Some("--settings") => print_settings(),
-        Some("--ui-check") => {
-            let (settings, icon_visible) = load_settings();
-            ui::check(settings, icon_visible);
-        }
-        Some("--headless") => {
-            let (settings, _) = load_settings();
-            gestures(Arc::new(SettingsHandle::new(settings)));
-        }
         Some("--help" | "-h") => usage(),
-        None => run_app(),
         Some(other) => {
             eprintln!("unknown argument: {other}");
             usage();
             std::process::exit(2);
         }
+        None => run_daemon(),
     }
 }
 
 fn usage() {
-    println!(
-        "trackcontrol [--probe | --settings | --headless]\n\
-         \n\
-         \x20 (no flag)   run with the menu bar item and the settings window\n\
-         \x20 --headless  run the gestures only, no UI\n\
-         \x20 --ui-check  build the menu bar item and the window, print what came out\n\
-         \x20 --probe     report the platform layer and the first contact frames\n\
-         \x20 --settings  print the settings file path and its contents"
-    );
-}
-
-/// The Swift app keeps its settings in `com.rtima.trackcontrol`; use those when
-/// they exist, and fall back to the file the Rust build writes.
-fn load_settings() -> (Settings, bool) {
-    defaults::load().unwrap_or_else(|| (Settings::load(&settings_path()), true))
-}
-
-fn save_settings(settings: &Settings, icon_visible: bool) {
-    let path = settings_path();
-    if let Err(error) = settings.save(&path) {
-        eprintln!("settings: cannot write {}: {error}", path.display());
-    }
-    defaults::save(settings, icon_visible);
-}
-
-fn settings_path() -> PathBuf {
-    let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
-    PathBuf::from(home)
-        .join("Library/Application Support/TrackControl")
-        .join("settings.conf")
+    println!("trackcontrol [--probe | --settings | --help]");
+    println!();
+    println!("  --probe     print what the platform layer sees, then exit");
+    println!("  --settings  print the settings file and its path");
+    println!("  --help      this text");
 }
 
 fn print_settings() {
@@ -83,20 +49,14 @@ fn print_settings() {
 }
 
 fn probe() {
-    println!("accessibility granted: {}", MacPlatform::accessibility_granted());
-    let gesture_active = Arc::new(AtomicBool::new(false));
-    println!(
-        "display brightness: {:?}",
-        MacPlatform::new(gesture_active.clone()).display_brightness()
-    );
-
     let (tx, rx) = channel();
-    let mut platform = MacPlatform::new(gesture_active);
-    if !platform.start_touches(tx) {
-        println!("trackpad: not available");
+    let active = Arc::new(AtomicBool::new(false));
+    let mut platform = LinuxPlatform::new();
+    if !platform.start_touches(tx, active) {
+        println!("touchpad: not available");
         return;
     }
-    println!("scroll suppression: {}", platform.start_scroll_suppression());
+    println!("display brightness: {:?}", platform.display_brightness());
 
     let deadline = Instant::now() + Duration::from_secs(5);
     let mut frames = 0usize;
@@ -120,96 +80,67 @@ fn probe() {
     platform.stop();
 }
 
-/// Menu bar app: the gesture loop on a worker thread, AppKit on the main one.
-fn run_app() {
-    let (settings, icon_visible) = load_settings();
-    save_settings(&settings, icon_visible);
-    let shared = Arc::new(SettingsHandle::new(settings));
+fn run_daemon() {
+    let path = settings_path();
+    let mut settings = Settings::load(&path);
+    if let Err(error) = settings.save(&path) {
+        eprintln!("settings: cannot write {}: {error}", path.display());
+    }
+    let mut modified = std::fs::metadata(&path).and_then(|meta| meta.modified()).ok();
 
-    let worker = shared.clone();
-    std::thread::Builder::new()
-        .name("TrackControl.Gestures".into())
-        .spawn(move || gestures(worker))
-        .expect("gesture thread");
-
-    let saver: ui::Saver = Arc::new(|settings: &Settings, icon_visible: bool| {
-        save_settings(settings, icon_visible)
-    });
-    ui::start(shared, icon_visible, saver);
-}
-
-/// Read once: `std::env::var` allocates, and the frame loop must not.
-fn debug_logging() -> bool {
-    static DEBUG: OnceLock<bool> = OnceLock::new();
-    *DEBUG.get_or_init(|| std::env::var("TRACKCONTROL_DEBUG").as_deref() == Ok("1"))
-}
-
-fn gestures(shared: Arc<SettingsHandle>) {
-    let gesture_active = Arc::new(AtomicBool::new(false));
-    let mut platform = MacPlatform::new(gesture_active.clone());
+    let active = Arc::new(AtomicBool::new(false));
+    let mut platform = LinuxPlatform::new();
     let (tx, rx) = channel();
-    if !platform.start_touches(tx) {
+    if !platform.start_touches(tx, active.clone()) {
         eprintln!("trackpad: not available");
         return;
     }
-    let mut suppressed = platform.start_scroll_suppression();
+
     let mut recognizer = Recognizer::default();
+    recognizer.set_edge_zone(settings.edge_zone());
     let mut runner = ActionRunner::new();
     let mut last_frame = Instant::now();
     // One buffer for the whole run, so a moving finger never allocates.
     let mut events = Vec::with_capacity(2);
-    let mut current = shared.snapshot();
-    let mut seen = 0;
-    let debug = debug_logging();
 
-    eprintln!(
-        "track control: running (scroll suppression {}, accessibility {})",
-        suppressed,
-        MacPlatform::accessibility_granted()
-    );
+    eprintln!("track control: running from {}", path.display());
 
     loop {
-        // A grant made while the app runs takes effect without a relaunch.
-        if !suppressed && MacPlatform::accessibility_granted() {
-            suppressed = platform.start_scroll_suppression();
-        }
-
         match rx.recv_timeout(WATCHDOG) {
             Ok(frame) => {
                 last_frame = Instant::now();
-                // The lock is taken only when the window actually saved something.
-                if let Some(settings) = shared.changed_since(&mut seen) {
-                    recognizer.set_edge_zone(settings.edge_zone());
-                    current = settings;
-                }
-
-                if debug {
-                    eprintln!("frame: {} contact(s)", frame.points().len());
-                }
                 events.clear();
                 recognizer.process_into(frame.points(), &mut events);
                 for event in &events {
                     match *event {
                         SwipeEvent::Began(side) => {
-                            gesture_active.store(true, Ordering::SeqCst);
-                            runner.began(side, &current, &mut platform);
+                            active.store(true, Ordering::SeqCst);
+                            runner.began(side, &settings, &mut platform);
                         }
                         SwipeEvent::Changed(side, delta) => {
                             runner.changed(side, delta, &mut platform);
                         }
                         SwipeEvent::Ended(_) | SwipeEvent::Cancelled => {
-                            gesture_active.store(false, Ordering::SeqCst);
+                            active.store(false, Ordering::SeqCst);
                             runner.ended();
                         }
                     }
                 }
             }
             Err(RecvTimeoutError::Timeout) => {
+                // Pick up a settings file edited by hand.
+                let now = std::fs::metadata(&path).and_then(|meta| meta.modified()).ok();
+                if now.is_some() && now != modified {
+                    modified = now;
+                    settings = Settings::load(&path);
+                    recognizer.set_edge_zone(settings.edge_zone());
+                    eprintln!("settings: reloaded");
+                }
                 // The driver stops sending frames mid-gesture: end it instead of
-                // leaving scrolling blocked forever.
+                // leaving the device grabbed forever.
                 if recognizer.is_active() && last_frame.elapsed() > WATCHDOG {
                     recognizer.reset();
-                    gesture_active.store(false, Ordering::SeqCst);
+                    active.store(false, Ordering::SeqCst);
                     runner.ended();
                 }
             }
