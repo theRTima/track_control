@@ -1,3 +1,10 @@
+> **Branch `windows`** — the same app for Windows: contacts come from Raw Input
+> as Windows Precision Touchpad reports, display brightness through WMI, volume
+> through the system's own media keys, and a low-level mouse hook swallows wheel
+> messages while a swipe runs. There is no menu bar, so it runs as a daemon with
+> a settings file. The code type-checks for `x86_64-pc-windows-msvc`; it has not
+> been run on Windows hardware yet.
+
 <p align="center">
   <img src="Resources/AppIcon.png" width="200" alt="Track Control">
 </p>
@@ -48,47 +55,37 @@ branch.
 
 ## Build
 
-Requires macOS 14 or newer, the Xcode Command Line Tools for the linker
-(`xcode-select --install`) and a Rust toolchain (1.75 or newer, via rustup). A
-full Xcode install is not needed.
+Requires a Rust toolchain with the MSVC target (`rustup default stable-msvc`) and
+a C++ build toolchain for the linker — the same one Visual Studio installs.
 
-```sh
-./scripts/build-app.sh          # arm64 and x86_64 into build/<arch>/TrackControl.app
-open build/arm64/TrackControl.app
-
-# to keep it as your everyday app:
-ditto build/arm64/TrackControl.app /Applications/TrackControl.app
+```powershell
+cargo build --release
+.\target\release\trackcontrol.exe --probe   # what the platform layer sees
+.\target\release\trackcontrol.exe           # run the daemon
 ```
-
-The script builds one bundle per architecture, strips it and signs it with the
-local signing identity when one is available, so the Accessibility grant
-survives rebuilds. `TRACKCONTROL_ARCHS=arm64` builds a single slice.
-
-For disk images to hand out:
-
-```sh
-./scripts/make-dmg.sh     # -> build/TrackControl-<version>-arm64.dmg
-                          #    build/TrackControl-<version>-x86_64.dmg
-```
-
-One image per architecture, so the download matches the Mac. Each holds a
-single-slice copy of the app, and the script refuses to finish if the bundle
-inside the image has the wrong slice, the wrong version or a signature that does
-not verify.
-
-The version comes from `[workspace.package] version` in `Cargo.toml`. The images
-contain ad-hoc signed copies of the app, because the local development
-certificate is only trusted on the machine that made it.
 
 ## Running it
 
-```sh
-cargo run                          # menu bar item and settings window
-cargo run -- --headless            # gestures only, no interface
-cargo run -- --probe               # what the platform layer can see, five seconds
-cargo run -- --ui-check            # build the interface, print its controls, exit
-cargo run -- --settings            # print the settings file
+```powershell
+cargo run -- --probe          # touchpad, WMI brightness and five seconds of frames
+cargo run -- --settings       # the settings file and its path
 ```
+
+To start it with the session, put a shortcut to `trackcontrol.exe` in
+`%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup`.
+
+The settings file is the same text format the other builds use, at
+`%APPDATA%\TrackControl\settings.conf`:
+
+```ini
+edge_zone=0.12
+action.left=volume
+action.right=displayBrightness
+action.top=keyboardBrightness
+action.bottom=none
+```
+
+Save it and the daemon reloads on its next idle tick, no restart needed.
 
 ## Permissions
 
@@ -115,33 +112,27 @@ takes effect as soon as you come back to the app.
 The workspace is three crates:
 
 - `crates/core` — the platform-independent part: the `Recognizer` state machine,
-  the `ActionRunner` that turns swipes into steps, the settings model and
-  `SettingsHandle`, which lets the frame loop see a change without taking a lock
-  for every frame.
-- `crates/platform-macos` — the system calls: trackpad contacts from the private
-  `MultitouchSupport.framework` (loaded at runtime with `dlopen`), display
-  brightness from `DisplayServices`, volume from the CoreAudio fallback, media
-  keys through `CGEvent`, the scroll tap, the AppKit menu bar item and settings
-  window, and the `com.rtima.trackcontrol` preferences.
-- `crates/app` — the binary: the command-line modes and the gesture loop.
+  the `ActionRunner` that turns swipes into steps, and the settings model.
+- `crates/platform-windows` — the system calls: HID digitizer reports through Raw
+  Input, display brightness through WMI (`WmiMonitorBrightness`), volume through
+  `SendInput` with `VK_VOLUME_UP`/`DOWN`, and a `WH_MOUSE_LL` hook that swallows
+  `WM_MOUSEWHEEL` while a swipe runs.
+- `crates/app` — the binary: the daemon loop and the command-line modes.
 
-Contact frames travel as a fixed `Frame` value — ten contacts, no allocation —
-and `Recognizer::process_into` writes into one buffer for the whole run, so a
-moving finger costs about 8 ns per frame and allocates nothing. The loop sleeps
-on the channel and only looks at the settings when the window has saved
-something.
+The contact decoder assumes the report layout the Windows Precision Touchpad
+specification describes: a contact count byte, then five bytes per contact with
+the tip switch, the contact id and two 14-bit positions. A touchpad that reports
+something else shows up in `--probe`, which prints the frames it decoded.
 
 ## Checks
 
 ```sh
-cargo test --workspace                                         # 12 recognizer cases
-cargo run --release -p trackcontrol-core --example frame_cost  # cost of one frame
-deslop-please --allow .deslop-please.allow                     # architecture lints
+cargo test --workspace                                      # 12 recognizer cases
+cargo check --workspace --target x86_64-pc-windows-msvc     # type-check for Windows
+cargo run --release -p trackcontrol-core --example frame_cost    # cost of one frame
+deslop-please --allow .deslop-please.allow                  # architecture lints
 ```
 
-`--probe` prints what the platform sees: Accessibility, display brightness, the
-trackpad device count, the media-key path and the contact frames for five
-seconds. `--ui-check` reports the status item and the controls of the settings
-window, which is how the interface is checked without a screen.
+Known gaps: the keyboard backlight has no Windows API, so that edge does nothing
+here, and display brightness needs WMI, which some virtual machines do not have.
 
-Set `TRACKCONTROL_DEBUG=1` in the environment for per-frame logging on stderr.

@@ -1,3 +1,10 @@
+> **Ветка `windows`** — то же приложение для Windows: контакты приходят через
+> Raw Input как отчёты Windows Precision Touchpad, яркость экрана — через WMI,
+> громкость — системными медиа-клавишами, а низкоуровневый хук мыши глотает
+> колесо, пока идёт свайп. Строки меню здесь нет, поэтому приложение работает
+> демоном с файлом настроек. Код проверен типами под `x86_64-pc-windows-msvc`,
+> но на живой Windows-машине ещё не запускался.
+
 <p align="center">
   <img src="Resources/AppIcon.png" width="200" alt="Track Control">
 </p>
@@ -46,47 +53,39 @@
 
 ## Сборка
 
-Нужны macOS 14 или новее, Xcode Command Line Tools для линковки
-(`xcode-select --install`) и инструменты Rust (1.75 или новее, через rustup).
-Полная установка Xcode не требуется.
+Нужны инструменты Rust с целью MSVC (`rustup default stable-msvc`) и
+C++-инструменты сборки для линковки — те, что ставит Visual Studio.
 
-```sh
-./scripts/build-app.sh          # arm64 и x86_64 в build/<arch>/TrackControl.app
-open build/arm64/TrackControl.app
-
-# чтобы оставить приложение на каждый день:
-ditto build/arm64/TrackControl.app /Applications/TrackControl.app
+```powershell
+cargo build --release
+.\target\release\trackcontrol.exe --probe   # что видит платформенный слой
+.\target\release\trackcontrol.exe           # запустить демон
 ```
-
-Скрипт собирает по одному бандлу на архитектуру, срезает символы и подписывает
-локальным сертификатом, если он есть, — поэтому разрешение Accessibility
-сохраняется между пересборками. `TRACKCONTROL_ARCHS=arm64` собирает только один
-срез.
-
-Для образов дисков, которые раздают:
-
-```sh
-./scripts/make-dmg.sh     # -> build/TrackControl-<version>-arm64.dmg
-                          #    build/TrackControl-<version>-x86_64.dmg
-```
-
-Один образ на архитектуру, чтобы загрузка соответствовала Mac. В каждом лежит
-копия приложения только для одной архитектуры; скрипт не завершится, если внутри
-образа окажется не тот срез, не та версия или подпись не пройдёт проверку.
-
-Версия берётся из `[workspace.package] version` в `Cargo.toml`. В образах лежат
-копии приложения с ad-hoc подписью, потому что локальный сертификат разработки
-доверенный только на машине, где он создан.
 
 ## Запуск
 
-```sh
-cargo run                          # значок в строке меню и окно настроек
-cargo run -- --headless            # только жесты, без интерфейса
-cargo run -- --probe               # что видит платформенный слой, пять секунд
-cargo run -- --ui-check            # собрать интерфейс, напечатать состав, выйти
-cargo run -- --settings            # напечатать файл настроек
+```powershell
+cargo run -- --probe          # трекпад, яркость через WMI и пять секунд кадров
+cargo run -- --settings       # файл настроек и его путь
 ```
+
+Чтобы приложение стартовало вместе с сессией, положите ярлык на
+`trackcontrol.exe` в
+`%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup`.
+
+Файл настроек — тот же текстовый формат, что в остальных сборках, лежит в
+`%APPDATA%\TrackControl\settings.conf`:
+
+```ini
+edge_zone=0.12
+action.left=volume
+action.right=displayBrightness
+action.top=keyboardBrightness
+action.bottom=none
+```
+
+После сохранения демон перечитывает файл на ближайшем холостом такте, без
+перезапуска.
 
 ## Разрешения
 

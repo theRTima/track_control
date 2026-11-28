@@ -1,0 +1,19 @@
+[package]
+name = "trackcontrol-platform-windows"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Windows backend: Raw Input contacts, WMI brightness, media keys, scroll hook"
+
+[dependencies]
+trackcontrol-core = { path = "../core" }
+windows = { version = "0.58", features = [
+    "Win32_Foundation",
+    "Win32_UI_Input",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_Devices_HumanInterfaceDevice",
+    "Win32_System_LibraryLoader",
+    "Win32_Graphics_Gdi",
+    "Win32_System_Threading",
+] }
