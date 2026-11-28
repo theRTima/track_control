@@ -55,7 +55,7 @@ pub enum Side {
 }
 
 impl Side {
-    /// Same order as `TrackpadSide.allCases` in the Swift app.
+    /// The order the settings file and the four popups use.
     pub const ALL: [Side; 4] = [Side::Top, Side::Right, Side::Bottom, Side::Left];
 
     pub const fn key(self) -> &'static str {
