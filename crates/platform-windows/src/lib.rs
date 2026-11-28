@@ -5,6 +5,7 @@
 //! `%APPDATA%\TrackControl\settings.conf`.
 
 pub mod contacts;
+pub mod tray;
 
 use std::path::PathBuf;
 use std::process::{Command, Stdio};

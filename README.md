@@ -1,9 +1,10 @@
 > **Branch `windows`** — the same app for Windows: contacts come from Raw Input
 > as Windows Precision Touchpad reports, display brightness through WMI, volume
 > through the system's own media keys, and a low-level mouse hook swallows wheel
-> messages while a swipe runs. There is no menu bar, so it runs as a daemon with
-> a settings file. The code type-checks for `x86_64-pc-windows-msvc`; it has not
-> been run on Windows hardware yet.
+> messages while a swipe runs. The interface is a notification-area icon whose
+> menu holds the four edges, the edge zone and Quit; `--no-tray` runs the daemon
+> alone. The code type-checks for `x86_64-pc-windows-msvc`; it has not been run
+> on Windows hardware yet.
 
 <p align="center">
   <img src="Resources/AppIcon.png" width="200" alt="Track Control">
