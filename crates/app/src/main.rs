@@ -1,9 +1,11 @@
 //! Track Control on Linux: swipes on the trackpad edges change system settings.
 //!
-//! There is no menu bar to put an icon in, so the app is a daemon. `--probe`
+//! The interface is a tray item — every setting lives in its menu. `--probe`
 //! prints what the platform layer can see, `--settings` prints the settings file,
-//! and without an argument it runs the gesture loop.
+//! `--no-tray` runs the daemon without an interface, and without an argument it
+//! runs both.
 
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, RecvTimeoutError};
 use std::sync::Arc;
@@ -11,9 +13,9 @@ use std::time::{Duration, Instant};
 
 use trackcontrol_core::recognizer::Recognizer;
 use trackcontrol_core::runner::{ActionRunner, Controls};
-use trackcontrol_core::settings::Settings;
+use trackcontrol_core::settings::{Settings, SettingsHandle};
 use trackcontrol_core::types::SwipeEvent;
-use trackcontrol_platform_linux::{settings_path, LinuxPlatform};
+use trackcontrol_platform_linux::{settings_path, tray::Tray, LinuxPlatform};
 
 const WATCHDOG: Duration = Duration::from_millis(500);
 
@@ -21,19 +23,22 @@ fn main() {
     match std::env::args().nth(1).as_deref() {
         Some("--probe") => probe(),
         Some("--settings") => print_settings(),
+        Some("--no-tray") => run_daemon(false),
         Some("--help" | "-h") => usage(),
         Some(other) => {
             eprintln!("unknown argument: {other}");
             usage();
             std::process::exit(2);
         }
-        None => run_daemon(),
+        None => run_daemon(true),
     }
 }
 
 fn usage() {
-    println!("trackcontrol [--probe | --settings | --help]");
+    println!("trackcontrol [--no-tray | --probe | --settings | --help]");
     println!();
+    println!("  (no flag)   tray item with the settings in its menu");
+    println!("  --no-tray   the gesture loop only");
     println!("  --probe     print what the platform layer sees, then exit");
     println!("  --settings  print the settings file and its path");
     println!("  --help      this text");
@@ -80,13 +85,23 @@ fn probe() {
     platform.stop();
 }
 
-fn run_daemon() {
+fn modified(path: &Path) -> Option<std::time::SystemTime> {
+    std::fs::metadata(path).and_then(|meta| meta.modified()).ok()
+}
+
+fn run_daemon(with_tray: bool) {
     let path = settings_path();
-    let mut settings = Settings::load(&path);
-    if let Err(error) = settings.save(&path) {
+    let handle = Arc::new(SettingsHandle::new(Settings::load(&path)));
+    let mut current = handle.snapshot();
+    if let Err(error) = current.save(&path) {
         eprintln!("settings: cannot write {}: {error}", path.display());
     }
-    let mut modified = std::fs::metadata(&path).and_then(|meta| meta.modified()).ok();
+    let mut file_stamp = modified(&path);
+    let mut seen = 0;
+
+    // The tray only holds the settings handle, so it can outlive this frame and
+    // its mutations arrive through `changed_since` like the file's do.
+    let _tray = with_tray.then(|| Tray::start(handle.clone()));
 
     let active = Arc::new(AtomicBool::new(false));
     let mut platform = LinuxPlatform::new();
@@ -97,25 +112,34 @@ fn run_daemon() {
     }
 
     let mut recognizer = Recognizer::default();
-    recognizer.set_edge_zone(settings.edge_zone());
+    recognizer.set_edge_zone(current.edge_zone());
     let mut runner = ActionRunner::new();
     let mut last_frame = Instant::now();
     // One buffer for the whole run, so a moving finger never allocates.
     let mut events = Vec::with_capacity(2);
 
-    eprintln!("track control: running from {}", path.display());
+    eprintln!(
+        "track control: running from {}",
+        path.display()
+    );
 
     loop {
         match rx.recv_timeout(WATCHDOG) {
             Ok(frame) => {
                 last_frame = Instant::now();
+                // The menu and the file both land here: same version bump.
+                if let Some(settings) = handle.changed_since(&mut seen) {
+                    recognizer.set_edge_zone(settings.edge_zone());
+                    current = settings;
+                    let _ = current.save(&path);
+                }
                 events.clear();
                 recognizer.process_into(frame.points(), &mut events);
                 for event in &events {
                     match *event {
                         SwipeEvent::Began(side) => {
                             active.store(true, Ordering::SeqCst);
-                            runner.began(side, &settings, &mut platform);
+                            runner.began(side, &current, &mut platform);
                         }
                         SwipeEvent::Changed(side, delta) => {
                             runner.changed(side, delta, &mut platform);
@@ -128,16 +152,15 @@ fn run_daemon() {
                 }
             }
             Err(RecvTimeoutError::Timeout) => {
-                // Pick up a settings file edited by hand.
-                let now = std::fs::metadata(&path).and_then(|meta| meta.modified()).ok();
-                if now.is_some() && now != modified {
-                    modified = now;
-                    settings = Settings::load(&path);
-                    recognizer.set_edge_zone(settings.edge_zone());
-                    eprintln!("settings: reloaded");
+                // A file edited by hand comes in the same way the menu does.
+                let stamp = modified(&path);
+                if stamp.is_some() && stamp != file_stamp {
+                    file_stamp = stamp;
+                    handle.update(|settings| *settings = Settings::load(&path));
+                    eprintln!("settings: reloaded from the file");
                 }
-                // The driver stops sending frames mid-gesture: end it instead of
-                // leaving the device grabbed forever.
+                // If the frames stop mid-gesture, end it instead of leaving the
+                // device grabbed forever.
                 if recognizer.is_active() && last_frame.elapsed() > WATCHDOG {
                     recognizer.reset();
                     active.store(false, Ordering::SeqCst);

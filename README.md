@@ -1,8 +1,9 @@
 > **Branch `linux`** — the same app for Linux: contacts come from `evdev`, the
 > touchpad is grabbed while a swipe runs so the compositor sees no scroll,
 > brightness goes through `/sys/class/backlight` and `/sys/class/leds`, volume
-> through `wpctl`, `pactl` or `amixer`. There is no menu bar, so it runs as a
-> daemon with a settings file. The code type-checks for
+> through `wpctl`, `pactl` or `amixer`. The interface is a StatusNotifierItem in
+> the desktop's tray, with the four edges, the edge zone and Quit in its menu;
+> `--no-tray` runs the daemon alone. The code type-checks for
 > `x86_64-unknown-linux-gnu`; it has not been run on a Linux machine yet.
 
 <p align="center">

@@ -5,6 +5,7 @@
 //! hand or by `trackcontrol --settings`.
 
 pub mod evdev;
+pub mod tray;
 
 use std::fs;
 use std::path::{Path, PathBuf};
