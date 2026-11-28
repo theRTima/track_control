@@ -82,6 +82,15 @@ impl Action {
         matches!(self, Action::Volume | Action::KeyboardBrightness)
     }
 
+    pub const fn title(self) -> &'static str {
+        match self {
+            Action::None => "Nothing",
+            Action::Volume => "Volume",
+            Action::DisplayBrightness => "Display brightness",
+            Action::KeyboardBrightness => "Keyboard brightness",
+        }
+    }
+
     /// How many steps the system splits the range into (16 on macOS).
     pub const fn step_count(self) -> i32 {
         match self {

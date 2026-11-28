@@ -1,24 +1,34 @@
 //! Track Control: gestures on the trackpad edges, in Rust.
 //!
-//! `trackcontrol` starts the daemon; `--probe` prints what the platform layer
-//! can see, which is the quickest way to check a machine.
+//! By default the daemon runs together with the menu bar item and the settings
+//! window. `--headless` runs only the daemon, `--probe` prints what the platform
+//! layer can see, `--settings` shows the settings file.
 
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, RecvTimeoutError};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use trackcontrol_core::{ActionRunner, Controls, Recognizer, Settings, SwipeEvent, Tuning};
-use trackcontrol_platform_macos::MacPlatform;
+use trackcontrol_core::{ActionRunner, Controls, Recognizer, Settings, SwipeEvent};
+use trackcontrol_platform_macos::{ui, MacPlatform};
 
 const WATCHDOG: Duration = Duration::from_millis(500);
 
 fn main() {
-    let argument = std::env::args().nth(1);
-    match argument.as_deref() {
+    match std::env::args().nth(1).as_deref() {
         Some("--probe") => probe(),
         Some("--settings") => print_settings(),
+        Some("--ui-check") => {
+            let path = settings_path();
+            ui::check(Settings::load(&path), path);
+        }
+        Some("--headless") => {
+            let path = settings_path();
+            let settings = Settings::load(&path);
+            gestures(Arc::new(Mutex::new(settings)));
+        }
         Some("--help" | "-h") => usage(),
-        None => run(),
+        None => run_app(),
         Some(other) => {
             eprintln!("unknown argument: {other}");
             usage();
@@ -29,8 +39,11 @@ fn main() {
 
 fn usage() {
     println!(
-        "trackcontrol [--probe | --settings]\n\
+        "trackcontrol [--probe | --settings | --headless]\n\
          \n\
+         \x20 (no flag)   run with the menu bar item and the settings window\n\
+         \x20 --headless  run the gestures only, no UI\n\
+         \x20 --ui-check  build the menu bar item and the window, print what came out\n\
          \x20 --probe     report the platform layer and the first contact frames\n\
          \x20 --settings  print the settings file path and its contents"
     );
@@ -54,10 +67,7 @@ fn print_settings() {
 
 fn probe() {
     println!("accessibility granted: {}", MacPlatform::accessibility_granted());
-    println!("display brightness: {:?}", {
-        let mut platform = MacPlatform::new();
-        platform.display_brightness()
-    });
+    println!("display brightness: {:?}", MacPlatform::new().display_brightness());
 
     let (tx, rx) = channel();
     let mut platform = MacPlatform::new();
@@ -85,39 +95,55 @@ fn probe() {
     platform.stop();
 }
 
-fn run() {
+/// Menu bar app: the gesture loop on a worker thread, AppKit on the main one.
+fn run_app() {
     let path = settings_path();
     let settings = Settings::load(&path);
     if let Err(error) = settings.save(&path) {
         eprintln!("settings: cannot write {}: {error}", path.display());
     }
+    let shared = Arc::new(Mutex::new(settings));
 
+    let worker = shared.clone();
+    std::thread::Builder::new()
+        .name("TrackControl.Gestures".into())
+        .spawn(move || gestures(worker))
+        .expect("gesture thread");
+
+    ui::start(shared, path);
+}
+
+fn gestures(shared: Arc<Mutex<Settings>>) {
     let mut platform = MacPlatform::new();
     let (tx, rx) = channel();
     if !platform.start_touches(tx) {
         eprintln!("trackpad: not available");
-        std::process::exit(1);
+        return;
     }
-    let suppressed = platform.start_scroll_suppression();
-
-    let mut tuning = Tuning::default();
-    tuning.start_zone = settings.edge_zone();
-    tuning.edge_hug = settings.edge_zone() / 2.0;
-    let mut recognizer = Recognizer::new(tuning);
+    let mut suppressed = platform.start_scroll_suppression();
+    let mut recognizer = Recognizer::default();
     let mut runner = ActionRunner::new();
     let mut last_frame = Instant::now();
 
     eprintln!(
-        "track control: running (edge zone {:.2}, scroll suppression {}, accessibility {})",
-        settings.edge_zone(),
+        "track control: running (scroll suppression {}, accessibility {})",
         suppressed,
         MacPlatform::accessibility_granted()
     );
 
     loop {
+        // A grant made while the app runs takes effect without a relaunch.
+        if !suppressed && MacPlatform::accessibility_granted() {
+            suppressed = platform.start_scroll_suppression();
+        }
+
         match rx.recv_timeout(WATCHDOG) {
             Ok(points) => {
                 last_frame = Instant::now();
+                let settings = shared.lock().map(|s| s.clone()).unwrap_or_default();
+                recognizer.tuning.start_zone = settings.edge_zone();
+                recognizer.tuning.edge_hug = settings.edge_zone() / 2.0;
+
                 if std::env::var("TRACKCONTROL_DEBUG").as_deref() == Ok("1") {
                     eprintln!("frame: {} contact(s)", points.len());
                 }

@@ -26,6 +26,23 @@ extern "C" {
 #[link(name = "ApplicationServices", kind = "framework")]
 extern "C" {
     fn AXIsProcessTrusted() -> bool;
+    fn AXIsProcessTrustedWithOptions(options: *const c_void) -> bool;
+    static kAXTrustedCheckOptionPrompt: *const c_void;
+}
+
+#[link(name = "CoreFoundation", kind = "framework")]
+extern "C" {
+    static kCFBooleanTrue: *const c_void;
+    static kCFTypeDictionaryKeyCallBacks: *const c_void;
+    static kCFTypeDictionaryValueCallBacks: *const c_void;
+    fn CFDictionaryCreate(
+        allocator: *const c_void,
+        keys: *const *const c_void,
+        values: *const *const c_void,
+        num_values: isize,
+        key_callbacks: *const c_void,
+        value_callbacks: *const c_void,
+    ) -> *const c_void;
 }
 
 extern "C" {
@@ -101,6 +118,29 @@ pub fn set_display_brightness(value: f32) {
 /// work without it.
 pub fn accessibility_granted() -> bool {
     unsafe { AXIsProcessTrusted() }
+}
+
+/// Asks macOS to show the "add Track Control to Accessibility" prompt.
+pub fn request_accessibility() {
+    let keys = [unsafe { kAXTrustedCheckOptionPrompt }];
+    let values = [unsafe { kCFBooleanTrue }];
+    let dictionary = unsafe {
+        CFDictionaryCreate(
+            std::ptr::null(),
+            keys.as_ptr(),
+            values.as_ptr(),
+            1,
+            &kCFTypeDictionaryKeyCallBacks as *const _ as *const c_void,
+            &kCFTypeDictionaryValueCallBacks as *const _ as *const c_void,
+        )
+    };
+    if dictionary.is_null() {
+        return;
+    }
+    unsafe {
+        AXIsProcessTrustedWithOptions(dictionary);
+        CFRelease(dictionary);
+    }
 }
 
 /// Posts one press and release of a system-defined key.

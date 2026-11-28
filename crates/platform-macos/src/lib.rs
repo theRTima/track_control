@@ -3,6 +3,7 @@
 
 pub mod audio;
 pub mod multitouch;
+pub mod ui;
 pub mod scroll;
 pub mod system;
 
