@@ -1,5 +1,3 @@
-> **Branch `Rust-rewrite`** — rewriting the app in Rust: `crates/core` (recognizer, runner, settings), `crates/platform-macos` (contacts, brightness, media keys, scroll tap), `crates/app` (daemon). The Swift app stays in place until the Rust one reaches parity.
-
 <p align="center">
   <img src="Resources/AppIcon.png" width="200" alt="Track Control">
 </p>
@@ -45,28 +43,26 @@ window underneath.
 **Show icon in the menu bar** hides the status item. Opening the app again brings
 up its settings window, which is where the checkbox lives.
 
+The app is written in Rust. The 0.2.x Swift version is kept on the `swift`
+branch.
+
 ## Build
 
-Requires macOS 14 or newer and the Xcode Command Line Tools (`xcode-select
---install`); a full Xcode install is not needed. `scripts/build-app.sh` builds a
-universal binary (arm64 + x86_64), so the same app runs on Intel Macs.
-
-The SDK that ships with macOS 27 marks the x86_64 slice as deprecated, and its
-Swift compatibility archive has no x86_64 slice, so linking for Intel prints one
-`x86_64 architecture is deprecated` warning. It is expected: the app still links
-and runs. Building against `MacOSX26.5.sdk` silences it.
+Requires macOS 14 or newer, the Xcode Command Line Tools for the linker
+(`xcode-select --install`) and a Rust toolchain (1.75 or newer, via rustup). A
+full Xcode install is not needed.
 
 ```sh
-./scripts/build-app.sh
-open build/TrackControl.app
+./scripts/build-app.sh          # arm64 and x86_64 into build/<arch>/TrackControl.app
+open build/arm64/TrackControl.app
 
 # to keep it as your everyday app:
-ditto build/TrackControl.app /Applications/TrackControl.app
+ditto build/arm64/TrackControl.app /Applications/TrackControl.app
 ```
 
-The script builds the package, assembles `build/TrackControl.app` and signs it
-with the local signing identity, so the Accessibility grant survives rebuilds
-and the app can be replaced or moved without granting it again.
+The script builds one bundle per architecture, strips it and signs it with the
+local signing identity when one is available, so the Accessibility grant
+survives rebuilds. `TRACKCONTROL_ARCHS=arm64` builds a single slice.
 
 For disk images to hand out:
 
@@ -77,12 +73,22 @@ For disk images to hand out:
 
 One image per architecture, so the download matches the Mac. Each holds a
 single-slice copy of the app, and the script refuses to finish if the bundle
-inside the image has the wrong slice or a signature that does not verify.
+inside the image has the wrong slice, the wrong version or a signature that does
+not verify.
 
-The version comes from `CFBundleShortVersionString` in `Resources/Info.plist`.
-The images contain ad-hoc signed copies of the app, because the local
-development certificate is only trusted on the machine that made it. The
-development build in `build/` is left alone.
+The version comes from `[workspace.package] version` in `Cargo.toml`. The images
+contain ad-hoc signed copies of the app, because the local development
+certificate is only trusted on the machine that made it.
+
+## Running it
+
+```sh
+cargo run                          # menu bar item and settings window
+cargo run -- --headless            # gestures only, no interface
+cargo run -- --probe               # what the platform layer can see, five seconds
+cargo run -- --ui-check            # build the interface, print its controls, exit
+cargo run -- --settings            # print the settings file
+```
 
 ## Permissions
 
@@ -106,27 +112,36 @@ takes effect as soon as you come back to the app.
 
 ## How it works
 
-- Trackpad contacts come from the private `MultitouchSupport.framework`, loaded
-  at runtime (`MTDeviceCreateList` + `MTRegisterContactFrameCallbackWithRefcon`).
-  Only the built-in trackpad is used, and only touching contacts.
-- `EdgeSwipeRecognizer` is a pure state machine: two fingers that start inside
-  the edge zone (12% of the trackpad by default, adjustable in settings, one of
-  them within half of it) and travel along that edge produce swipe deltas.
-  Drifting away from the edge cancels the gesture.
-- `ActionRunner` applies the deltas: display brightness through `DisplayServices`,
-  volume and keyboard backlight through the system's own media keys (the same
-  keys the Fn row presses), which is what makes macOS draw its HUD while you
-  swipe. Volume moves in the system's 16 steps, so the level appears gradually
-  instead of jumping to the final value.
-- While a swipe runs, an event tap drops scroll events so the window underneath
-  stays put.
+The workspace is three crates:
+
+- `crates/core` — the platform-independent part: the `Recognizer` state machine,
+  the `ActionRunner` that turns swipes into steps, the settings model and
+  `SettingsHandle`, which lets the frame loop see a change without taking a lock
+  for every frame.
+- `crates/platform-macos` — the system calls: trackpad contacts from the private
+  `MultitouchSupport.framework` (loaded at runtime with `dlopen`), display
+  brightness from `DisplayServices`, volume from the CoreAudio fallback, media
+  keys through `CGEvent`, the scroll tap, the AppKit menu bar item and settings
+  window, and the `com.rtima.trackcontrol` preferences.
+- `crates/app` — the binary: the command-line modes and the gesture loop.
+
+Contact frames travel as a fixed `Frame` value — ten contacts, no allocation —
+and `Recognizer::process_into` writes into one buffer for the whole run, so a
+moving finger costs about 8 ns per frame and allocates nothing. The loop sleeps
+on the channel and only looks at the settings when the window has saved
+something.
 
 ## Checks
 
 ```sh
-swift run TrackControlSelfTest            # gesture recognizer, headless
-swift run TrackControlSelfTest --system   # drives real volume/brightness changes
+cargo test --workspace                                         # 12 recognizer cases
+cargo run --release -p trackcontrol-core --example frame_cost  # cost of one frame
+deslop-please --allow .deslop-please.allow                     # architecture lints
 ```
 
-Set `TRACKCONTROL_DEBUG=1` in the environment to write frames and setting
-changes to `~/Library/Logs/TrackControl.log`.
+`--probe` prints what the platform sees: Accessibility, display brightness, the
+trackpad device count, the media-key path and the contact frames for five
+seconds. `--ui-check` reports the status item and the controls of the settings
+window, which is how the interface is checked without a screen.
+
+Set `TRACKCONTROL_DEBUG=1` in the environment for per-frame logging on stderr.

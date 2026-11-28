@@ -9,31 +9,37 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" Resources/Info.plist)
+VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 
 for ARCH in arm64 x86_64; do
-    APP_DIR="build/dist-$ARCH"
+    APP="build/$ARCH/TrackControl.app"
     DMG="build/TrackControl-$VERSION-$ARCH.dmg"
     STAGE="build/stage-$ARCH"
     MOUNT="build/mount-$ARCH"
 
-    # A separate build per architecture: the bundle inside the image carries one
-    # slice, and the development build in build/ keeps its Accessibility grant.
-    TRACKCONTROL_ARCHS="$ARCH" TRACKCONTROL_APP_DIR="$APP_DIR" \
-        TRACKCONTROL_SIGN_IDENTITY=- ./scripts/build-app.sh
+    # The bundle for this image is ad-hoc signed; the development build in
+    # build/<arch>/ keeps its stable signature and its Accessibility grant.
+    TRACKCONTROL_ARCHS="$ARCH" TRACKCONTROL_SIGN_IDENTITY=- ./scripts/build-app.sh
 
     rm -rf "$STAGE" "$MOUNT"
     mkdir -p "$STAGE" "$MOUNT"
-    cp -R "$APP_DIR/TrackControl.app" "$STAGE/"
+    cp -R "$APP" "$STAGE/"
     ln -s /Applications "$STAGE/Applications"
     hdiutil create -quiet -volname "Track Control" -srcfolder "$STAGE" -ov -format UDZO "$DMG"
 
-    # Prove the image mounts and the copy inside has the expected slice and a
-    # signature that verifies.
+    # Prove the image mounts and the copy inside has the expected slice, the
+    # version and a signature that verifies.
     hdiutil attach -quiet -nobrowse -readonly -mountpoint "$MOUNT" "$DMG"
     BUILT=$(lipo -archs "$MOUNT/TrackControl.app/Contents/MacOS/TrackControl")
     if [ "$BUILT" != "$ARCH" ]; then
         echo "$DMG holds $BUILT, expected $ARCH" >&2
+        hdiutil detach -quiet "$MOUNT"
+        exit 1
+    fi
+    INSIDE=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" \
+        "$MOUNT/TrackControl.app/Contents/Info.plist")
+    if [ "$INSIDE" != "$VERSION" ]; then
+        echo "$DMG holds version $INSIDE, expected $VERSION" >&2
         hdiutil detach -quiet "$MOUNT"
         exit 1
     fi
