@@ -8,7 +8,6 @@
 //! gesture loop lives on a worker thread and shares [`Settings`] through `SHARED`.
 
 use std::cell::RefCell;
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use objc2::rc::Retained;
@@ -26,9 +25,12 @@ use trackcontrol_core::{Action, Settings, Side};
 
 use crate::system;
 
+/// How the settings are persisted; the app decides (defaults + file).
+pub type Saver = Arc<dyn Fn(&Settings) + Send + Sync>;
+
 struct SharedSettings {
     settings: Arc<Mutex<Settings>>,
-    path: PathBuf,
+    save: Saver,
 }
 
 static SHARED: OnceLock<Arc<SharedSettings>> = OnceLock::new();
@@ -37,9 +39,7 @@ fn with_settings<R>(body: impl FnOnce(&mut Settings) -> R) -> Option<R> {
     let shared = SHARED.get()?;
     let mut guard = shared.settings.lock().ok()?;
     let result = body(&mut guard);
-    if let Err(error) = guard.save(&shared.path) {
-        eprintln!("settings: cannot save: {error}");
-    }
+    (shared.save)(&guard);
     Some(result)
 }
 
@@ -188,10 +188,10 @@ impl AppDelegate {
 /// Builds the menu bar item and the settings window without running the app,
 /// and prints what came out. Used by `trackcontrol --ui-check`, since a headless
 /// session cannot look at the screen.
-pub fn check(settings: Settings, path: PathBuf) {
+pub fn check(settings: Settings) {
     let _ = SHARED.set(Arc::new(SharedSettings {
         settings: Arc::new(Mutex::new(settings)),
-        path,
+        save: Arc::new(|_| {}),
     }));
     let mtm = MainThreadMarker::new().expect("ui must be checked on the main thread");
     let app = NSApplication::sharedApplication(mtm);
@@ -223,8 +223,8 @@ pub fn check(settings: Settings, path: PathBuf) {
     let notice_hidden = unsafe { built.notice.isHidden() };
     println!("notice hidden: {notice_hidden}");
 }
-pub fn start(settings: Arc<Mutex<Settings>>, path: PathBuf) {
-    let _ = SHARED.set(Arc::new(SharedSettings { settings, path }));
+pub fn start(settings: Arc<Mutex<Settings>>, save: Saver) {
+    let _ = SHARED.set(Arc::new(SharedSettings { settings, save }));
 
     let mtm = MainThreadMarker::new().expect("ui::start must run on the main thread");
     let app = NSApplication::sharedApplication(mtm);

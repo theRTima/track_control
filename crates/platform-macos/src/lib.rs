@@ -2,6 +2,7 @@
 //! `Controls` trait.
 
 pub mod audio;
+pub mod defaults;
 pub mod multitouch;
 pub mod ui;
 pub mod scroll;

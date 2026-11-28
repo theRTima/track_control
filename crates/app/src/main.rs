@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use trackcontrol_core::{ActionRunner, Controls, Recognizer, Settings, SwipeEvent};
-use trackcontrol_platform_macos::{ui, MacPlatform};
+use trackcontrol_platform_macos::{defaults, ui, MacPlatform};
 
 const WATCHDOG: Duration = Duration::from_millis(500);
 
@@ -18,15 +18,8 @@ fn main() {
     match std::env::args().nth(1).as_deref() {
         Some("--probe") => probe(),
         Some("--settings") => print_settings(),
-        Some("--ui-check") => {
-            let path = settings_path();
-            ui::check(Settings::load(&path), path);
-        }
-        Some("--headless") => {
-            let path = settings_path();
-            let settings = Settings::load(&path);
-            gestures(Arc::new(Mutex::new(settings)));
-        }
+        Some("--ui-check") => ui::check(load_settings()),
+        Some("--headless") => gestures(Arc::new(Mutex::new(load_settings()))),
         Some("--help" | "-h") => usage(),
         None => run_app(),
         Some(other) => {
@@ -47,6 +40,20 @@ fn usage() {
          \x20 --probe     report the platform layer and the first contact frames\n\
          \x20 --settings  print the settings file path and its contents"
     );
+}
+
+/// The Swift app keeps its settings in `com.rtima.trackcontrol`; use those when
+/// they exist, and fall back to the file the Rust build writes.
+fn load_settings() -> Settings {
+    defaults::load().unwrap_or_else(|| Settings::load(&settings_path()))
+}
+
+fn save_settings(settings: &Settings) {
+    let path = settings_path();
+    if let Err(error) = settings.save(&path) {
+        eprintln!("settings: cannot write {}: {error}", path.display());
+    }
+    defaults::save(settings);
 }
 
 fn settings_path() -> PathBuf {
@@ -97,11 +104,8 @@ fn probe() {
 
 /// Menu bar app: the gesture loop on a worker thread, AppKit on the main one.
 fn run_app() {
-    let path = settings_path();
-    let settings = Settings::load(&path);
-    if let Err(error) = settings.save(&path) {
-        eprintln!("settings: cannot write {}: {error}", path.display());
-    }
+    let settings = load_settings();
+    save_settings(&settings);
     let shared = Arc::new(Mutex::new(settings));
 
     let worker = shared.clone();
@@ -110,7 +114,8 @@ fn run_app() {
         .spawn(move || gestures(worker))
         .expect("gesture thread");
 
-    ui::start(shared, path);
+    let saver: ui::Saver = Arc::new(|settings: &Settings| save_settings(settings));
+    ui::start(shared, saver);
 }
 
 fn gestures(shared: Arc<Mutex<Settings>>) {
