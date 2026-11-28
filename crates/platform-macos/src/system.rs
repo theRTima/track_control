@@ -144,11 +144,11 @@ pub fn request_accessibility() {
 }
 
 /// Posts one press and release of a system-defined key.
+///
+/// The permission is not checked here: a gesture presses the key up to sixteen
+/// times and `AXIsProcessTrusted` asks the system each time. Callers check once
+/// and use [`accessibility_granted`] for it.
 pub fn post_media_key(key: i32) {
-    if !accessibility_granted() {
-        eprintln!("media keys: accessibility permission missing");
-        return;
-    }
     for down in [true, false] {
         let event = unsafe { CGEventCreateKeyboardEvent(null_mut(), 0, down) };
         if event.is_null() {

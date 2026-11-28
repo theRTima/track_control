@@ -140,20 +140,24 @@ struct TapState {
 pub struct Suppressor {
     run_loop: *mut c_void,
     thread: Option<JoinHandle<()>>,
+    /// The refcon the callbacks read, freed once the tap has stopped.
+    state: usize,
 }
 
 impl Suppressor {
     pub fn start(active: Arc<AtomicBool>) -> Option<Self> {
+        let state = Box::into_raw(Box::new(TapState {
+            tap: AtomicPtr::new(null_mut()),
+            active,
+        }));
         // A raw pointer is not Send; the address travels as a number.
+        let address = state as usize;
         let (ready_tx, ready_rx) = std::sync::mpsc::channel::<usize>();
 
         let thread = std::thread::Builder::new()
             .name("TrackControl.ScrollTap".into())
             .spawn(move || {
-                let state = Box::into_raw(Box::new(TapState {
-                    tap: AtomicPtr::new(null_mut()),
-                    active,
-                }));
+                let state = address as *mut TapState;
                 let tap = unsafe {
                     CGEventTapCreate(
                         SESSION_EVENT_TAP,
@@ -185,8 +189,12 @@ impl Suppressor {
                     CGEventTapEnable(tap, false);
                     CFRelease(source);
                 }
-            })
-            .ok()?;
+            });
+        let Ok(thread) = thread else {
+            // Nothing runs, so the refcon has no reader: free it here.
+            drop(unsafe { Box::from_raw(state) });
+            return None;
+        };
 
         let run_loop = ready_rx.recv().ok()? as *mut c_void;
         if run_loop.is_null() {
@@ -195,6 +203,7 @@ impl Suppressor {
         Some(Self {
             run_loop,
             thread: Some(thread),
+            state: address,
         })
     }
 
@@ -205,6 +214,10 @@ impl Suppressor {
         }
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
+        }
+        if self.state != 0 {
+            drop(unsafe { Box::from_raw(self.state as *mut TapState) });
+            self.state = 0;
         }
     }
 }

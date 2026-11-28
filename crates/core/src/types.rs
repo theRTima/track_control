@@ -24,14 +24,16 @@ pub struct Frame {
     count: u8,
 }
 
-impl Frame {
-    pub fn new() -> Self {
+impl Default for Frame {
+    fn default() -> Self {
         Self {
             points: [TouchPoint::new(0.0, 0.0); MAX_CONTACTS],
             count: 0,
         }
     }
+}
 
+impl Frame {
     /// Extra contacts beyond [`MAX_CONTACTS`] are dropped; no trackpad sends them.
     pub fn push(&mut self, point: TouchPoint) {
         if (self.count as usize) < MAX_CONTACTS {
@@ -78,8 +80,9 @@ impl Side {
 }
 
 /// What a swipe along an edge controls.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Action {
+    #[default]
     None,
     Volume,
     DisplayBrightness,

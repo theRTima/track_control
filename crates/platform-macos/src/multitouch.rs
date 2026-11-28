@@ -138,6 +138,11 @@ impl Bridge {
         let status = unsafe { start(device, 0) };
         log_line(&format!("multitouch: start status {status}"));
         if status != 0 {
+            // Nothing will send frames now; free the sink the callback holds.
+            let sink = SINK.swap(null_mut(), Ordering::SeqCst);
+            if !sink.is_null() {
+                drop(unsafe { Box::from_raw(sink) });
+            }
             return None;
         }
 
@@ -175,7 +180,7 @@ unsafe extern "C" fn frame_callback(
     _frame: c_int,
 ) {
     // Sent by value: no allocation on the driver's callback thread.
-    let mut frame = Frame::new();
+    let mut frame = Frame::default();
     if count > 0 && !touches.is_null() {
         let touches = touches as *const MtTouch;
         for index in 0..count as usize {

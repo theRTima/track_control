@@ -11,7 +11,9 @@ fn main() {
     let times: i32 = args.next().and_then(|n| n.parse().ok()).unwrap_or(1);
 
     if !accessibility_granted() {
-        println!("accessibility: not granted, keys are dropped");
+        // `post_media_key` no longer asks; the caller does, once.
+        println!("accessibility: not granted, keys would be dropped by the system");
+        return;
     }
     let key = match which.as_str() {
         "up" => SOUND_UP,

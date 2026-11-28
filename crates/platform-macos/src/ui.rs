@@ -324,7 +324,7 @@ fn build_status_item(mtm: MainThreadMarker, actions: &Retained<Actions>) {
             };
             UI.with(|ui| {
                 ui.borrow_mut().status_icon =
-                    format!("symbol rectangle.and.hand.point.up.left (no MenuBarIcon.png)");
+                    "symbol rectangle.and.hand.point.up.left (no MenuBarIcon.png)".to_string();
             });
             symbol
         });

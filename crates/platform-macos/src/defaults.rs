@@ -2,6 +2,7 @@
 //! writes and the gesture loop reads.
 
 use std::ffi::{c_char, c_double, c_void, CStr, CString};
+use std::sync::OnceLock;
 use std::ptr::null;
 
 use trackcontrol_core::settings::Settings;
@@ -48,15 +49,20 @@ const DOMAIN: &str = "com.rtima.trackcontrol";
 const KEY_EDGE_ZONE: &str = "edgeZone";
 const KEY_MENU_ICON: &str = "showMenuBarIcon";
 
-fn cf(value: &str) -> CFStringRef {
-    let c_string = CString::new(value).expect("no interior nul");
+/// A `CFString` for `value`, or `None` if it cannot be made. Nothing here may
+/// panic: the app is built with `panic = "abort"`, so an assert would kill it.
+fn cf(value: &str) -> Option<CFStringRef> {
+    let c_string = CString::new(value).ok()?;
     let string = unsafe { CFStringCreateWithCString(null(), c_string.as_ptr(), UTF8) };
-    assert!(!string.is_null(), "cannot create a CFString");
-    string
+    (!string.is_null()).then_some(string)
 }
 
+/// The preferences domain, made once and kept: `CFPreferences` takes a string
+/// for every call, and making it per call leaked one for each load and save.
 fn domain() -> CFStringRef {
-    cf(DOMAIN)
+    static DOMAIN_REF: OnceLock<usize> = OnceLock::new();
+    let address = *DOMAIN_REF.get_or_init(|| cf(DOMAIN).map_or(0, |string| string as usize));
+    address as CFStringRef
 }
 
 unsafe fn string_of(value: CFTypeRef) -> Option<String> {
@@ -97,14 +103,15 @@ unsafe fn boolean_of(value: CFTypeRef) -> Option<bool> {
 }
 
 unsafe fn copy_value(key: &str) -> Option<CFTypeRef> {
-    let key = cf(key);
-    let value = unsafe { CFPreferencesCopyAppValue(key, domain()) };
-    unsafe { CFRelease(key) };
-    if value.is_null() {
-        None
+    let key = cf(key)?;
+    let domain = domain();
+    let value = if domain.is_null() {
+        std::ptr::null()
     } else {
-        Some(value)
-    }
+        unsafe { CFPreferencesCopyAppValue(key, domain) }
+    };
+    unsafe { CFRelease(key) };
+    (!value.is_null()).then_some(value)
 }
 
 /// Reads the domain; `None` when nothing was ever written to it.
@@ -144,17 +151,26 @@ pub fn load() -> Option<(Settings, bool)> {
 }
 
 fn set_string(key: &str, value: &str) {
-    let key = cf(key);
-    let value = cf(value);
+    let (Some(key), Some(value), domain) = (cf(key), cf(value), domain()) else {
+        return;
+    };
+    if domain.is_null() {
+        return;
+    }
     unsafe {
-        CFPreferencesSetAppValue(key, value, domain());
+        CFPreferencesSetAppValue(key, value, domain);
         CFRelease(key);
         CFRelease(value);
     }
 }
 
 fn set_double(key: &str, value: f64) {
-    let key = cf(key);
+    let Some(key) = cf(key) else { return };
+    let domain = domain();
+    if domain.is_null() {
+        unsafe { CFRelease(key) };
+        return;
+    }
     let number = unsafe {
         CFNumberCreate(
             null(),
@@ -163,21 +179,26 @@ fn set_double(key: &str, value: f64) {
         )
     };
     unsafe {
-        CFPreferencesSetAppValue(key, number, domain());
+        CFPreferencesSetAppValue(key, number, domain);
         CFRelease(key);
         CFRelease(number);
     }
 }
 
 fn set_bool(key: &str, value: bool) {
-    let key = cf(key);
+    let Some(key) = cf(key) else { return };
+    let domain = domain();
+    if domain.is_null() {
+        unsafe { CFRelease(key) };
+        return;
+    }
     let flag = if value {
         unsafe { kCFBooleanTrue }
     } else {
         unsafe { kCFBooleanFalse }
     };
     unsafe {
-        CFPreferencesSetAppValue(key, flag, domain());
+        CFPreferencesSetAppValue(key, flag, domain);
         CFRelease(key);
     }
 }

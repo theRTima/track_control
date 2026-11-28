@@ -72,8 +72,12 @@ impl Controls for MacPlatform {
     }
 
     fn volume_steps(&mut self, steps: i32) {
+        if steps == 0 {
+            return;
+        }
         // Without Accessibility the media keys are dropped, so fall back to
-        // writing the level directly (no HUD, same level change).
+        // writing the level directly (no HUD, same level change). The check is
+        // once per gesture: `post_media_key` no longer asks per press.
         let direct = std::env::var("TRACKCONTROL_DIRECT_VOLUME").as_deref() == Ok("1")
             || !system::accessibility_granted();
         if direct {
@@ -91,20 +95,34 @@ impl Controls for MacPlatform {
     }
 
     fn backlight_steps(&mut self, steps: i32) {
-        // Paced key presses take up to half a second; they must not hold up the
-        // gesture loop, so they run on their own thread, one batch at a time.
-        static PACING: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        let key = if steps > 0 {
-            system::ILLUMINATION_UP
-        } else {
-            system::ILLUMINATION_DOWN
-        };
-        std::thread::spawn(move || {
-            let _guard = PACING.lock();
-            for _ in 0..steps.abs() {
-                system::post_media_key(key);
-                std::thread::sleep(std::time::Duration::from_millis(30));
-            }
+        // Paced presses take up to half a second, so they must not hold up the
+        // gesture loop. One worker thread takes the batches in order: spawning a
+        // thread per step would have made thirty of them during a fast swipe.
+        static QUEUE: std::sync::OnceLock<std::sync::mpsc::Sender<i32>> =
+            std::sync::OnceLock::new();
+        let queue = QUEUE.get_or_init(|| {
+            let (sender, receiver) = std::sync::mpsc::channel::<i32>();
+            std::thread::Builder::new()
+                .name("TrackControl.Backlight".into())
+                .spawn(move || {
+                    while let Ok(steps) = receiver.recv() {
+                        let key = if steps > 0 {
+                            system::ILLUMINATION_UP
+                        } else {
+                            system::ILLUMINATION_DOWN
+                        };
+                        if !system::accessibility_granted() {
+                            continue;
+                        }
+                        for _ in 0..steps.abs() {
+                            system::post_media_key(key);
+                            std::thread::sleep(std::time::Duration::from_millis(30));
+                        }
+                    }
+                })
+                .ok();
+            sender
         });
+        let _ = queue.send(steps);
     }
 }
