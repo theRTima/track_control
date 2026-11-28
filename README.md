@@ -125,6 +125,12 @@ The workspace is three crates:
   window, and the `com.rtima.trackcontrol` preferences.
 - `crates/app` — the binary: the command-line modes and the gesture loop.
 
+While a swipe runs an event tap drops scrolling — the whole scroll stream that
+started inside the gesture, including the momentum that arrives after the fingers
+leave the edge — so the window underneath stays put. It re-enables itself when
+macOS disables the tap for being slow, and gives up on a stream whose end never
+arrives, so scrolling can never stay blocked.
+
 Contact frames travel as a fixed `Frame` value — ten contacts, no allocation —
 and `Recognizer::process_into` writes into one buffer for the whole run, so a
 moving finger costs about 8 ns per frame and allocates nothing. The loop sleeps
