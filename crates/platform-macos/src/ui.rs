@@ -64,6 +64,8 @@ struct Ui {
     notice_shown: bool,
     /// Whether the menu bar icon is shown; UI state, not gesture config.
     icon_visible: bool,
+    /// What the status item ended up showing, for `--ui-check`.
+    status_icon: String,
 }
 
 thread_local! {
@@ -215,6 +217,26 @@ pub fn check(settings: Settings, icon_visible: bool) {
 
     let has_status_item = UI.with(|ui| ui.borrow().status_item.is_some());
     println!("status item: {has_status_item}");
+    let icon = UI.with(|ui| ui.borrow().status_icon.clone());
+    println!("status icon: {icon}");
+    // What the button actually got, not only what the loader found.
+    let on_button = UI.with(|ui| {
+        let ui = ui.borrow();
+        let item = ui.status_item.clone()?;
+        let button = unsafe { item.button(mtm) }?;
+        let image = unsafe { button.image() }?;
+        let size = unsafe { image.size() };
+        Some(format!(
+            "{:.0}x{:.0} template {}",
+            size.width,
+            size.height,
+            unsafe { image.isTemplate() }
+        ))
+    });
+    println!(
+        "status button image: {}",
+        on_button.unwrap_or_else(|| "none".into())
+    );
     let frame = unsafe { built.window.frame() };
     let title = unsafe { built.window.title() };
     println!(
@@ -259,18 +281,42 @@ pub fn start(settings: Arc<SettingsHandle>, icon_visible: bool, save: Saver) {
     unsafe { app.run() };
 }
 
+/// The app icon's glyph as a template image: macOS then tints it for the menu
+/// bar, so it stays readable in both appearances. `NSImage` finds
+/// `MenuBarIcon.png` and its `@2x` sibling inside the bundle's Resources; a bare
+/// `cargo run` has no bundle, which is what the symbol fallback is for.
+fn status_image() -> Option<Retained<NSImage>> {
+    let name = NSString::from_str("MenuBarIcon");
+    let image = unsafe { NSImage::imageNamed(&name) }?;
+    unsafe {
+        image.setTemplate(true);
+        image.setSize(NSSize::new(18.0, 18.0));
+    }
+    let described = format!(
+        "MenuBarIcon {:.0}x{:.0} template {}",
+        unsafe { image.size() }.width,
+        unsafe { image.size() }.height,
+        unsafe { image.isTemplate() }
+    );
+    UI.with(|ui| ui.borrow_mut().status_icon = described);
+    Some(image)
+}
+
 fn build_status_item(mtm: MainThreadMarker, actions: &Retained<Actions>) {
     let bar = unsafe { NSStatusBar::systemStatusBar() };
     let item = unsafe { bar.statusItemWithLength(NSVariableStatusItemLength) };
     if let Some(button) = unsafe { item.button(mtm) } {
-        let name = NSString::from_str("rectangle.and.hand.point.up.left");
-        let fallback = NSString::from_str("hand.draw");
-        let description = NSString::from_str("Track Control");
-        let image = unsafe {
-            NSImage::imageWithSystemSymbolName_accessibilityDescription(&name, Some(&description))
-        }
-        .or_else(|| unsafe {
-            NSImage::imageWithSystemSymbolName_accessibilityDescription(&fallback, Some(&description))
+        let image = status_image().or_else(|| {
+            let name = NSString::from_str("rectangle.and.hand.point.up.left");
+            let description = NSString::from_str("Track Control");
+            let symbol = unsafe {
+                NSImage::imageWithSystemSymbolName_accessibilityDescription(&name, Some(&description))
+            };
+            UI.with(|ui| {
+                ui.borrow_mut().status_icon =
+                    format!("symbol rectangle.and.hand.point.up.left (no MenuBarIcon.png)");
+            });
+            symbol
         });
         if let Some(image) = image {
             unsafe {
