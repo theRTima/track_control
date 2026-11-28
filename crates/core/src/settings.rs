@@ -2,6 +2,8 @@
 //! file so the format is readable on every platform.
 
 use std::fmt;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
 use std::fs;
 use std::path::Path;
 
@@ -18,6 +20,51 @@ pub const DEFAULT_ACTIONS: [Action; 4] = [
     Action::KeyboardBrightness, // top
     Action::None,              // bottom
 ];
+
+/// Settings shared by the window and the gesture loop.
+///
+/// The loop runs at the trackpad's frame rate, so it must not take a lock for
+/// every frame: it asks whether anything changed since it last looked.
+pub struct SettingsHandle {
+    settings: Mutex<Settings>,
+    version: AtomicU64,
+}
+
+impl SettingsHandle {
+    pub fn new(settings: Settings) -> Self {
+        Self {
+            settings: Mutex::new(settings),
+            version: AtomicU64::new(1),
+        }
+    }
+
+    /// A copy of the settings, taken when a gesture starts or a window is built.
+    pub fn snapshot(&self) -> Settings {
+        self.settings
+            .lock()
+            .map(|settings| settings.clone())
+            .unwrap_or_default()
+    }
+
+    /// A copy only when something changed since `seen`; `seen` moves forward.
+    pub fn changed_since(&self, seen: &mut u64) -> Option<Settings> {
+        let version = self.version.load(Ordering::Acquire);
+        if version == *seen {
+            return None;
+        }
+        let settings = self.snapshot();
+        *seen = version;
+        Some(settings)
+    }
+
+    /// Applies a change from the window and publishes a new version.
+    pub fn update<R>(&self, change: impl FnOnce(&mut Settings) -> R) -> Option<R> {
+        let mut guard = self.settings.lock().ok()?;
+        let result = change(&mut guard);
+        self.version.fetch_add(1, Ordering::Release);
+        Some(result)
+    }
+}
 
 #[derive(Clone, Debug)]
 pub struct Settings {

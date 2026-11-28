@@ -11,5 +11,5 @@ pub mod types;
 
 pub use recognizer::{Recognizer, Tuning};
 pub use runner::{ActionRunner, Controls};
-pub use settings::Settings;
-pub use types::{Action, Side, SwipeEvent, TouchPoint};
+pub use settings::{Settings, SettingsHandle};
+pub use types::{Action, Frame, Side, SwipeEvent, TouchPoint, MAX_CONTACTS};

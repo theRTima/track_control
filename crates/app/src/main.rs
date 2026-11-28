@@ -7,10 +7,10 @@
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, RecvTimeoutError};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
-use trackcontrol_core::{ActionRunner, Controls, Recognizer, Settings, SwipeEvent};
+use trackcontrol_core::{ActionRunner, Controls, Recognizer, Settings, SettingsHandle, SwipeEvent};
 use trackcontrol_platform_macos::{defaults, ui, MacPlatform};
 
 const WATCHDOG: Duration = Duration::from_millis(500);
@@ -25,7 +25,7 @@ fn main() {
         }
         Some("--headless") => {
             let (settings, _) = load_settings();
-            gestures(Arc::new(Mutex::new(settings)));
+            gestures(Arc::new(SettingsHandle::new(settings)));
         }
         Some("--help" | "-h") => usage(),
         None => run_app(),
@@ -99,10 +99,14 @@ fn probe() {
     let mut frames = 0usize;
     while Instant::now() < deadline {
         match rx.recv_timeout(Duration::from_millis(200)) {
-            Ok(points) => {
+            Ok(frame) => {
                 frames += 1;
                 if frames <= 10 {
-                    println!("frame {frames}: {} contact(s) {:?}", points.len(), points);
+                    println!(
+                        "frame {frames}: {} contact(s) {:?}",
+                        frame.points().len(),
+                        frame.points()
+                    );
                 }
             }
             Err(RecvTimeoutError::Timeout) => continue,
@@ -117,7 +121,7 @@ fn probe() {
 fn run_app() {
     let (settings, icon_visible) = load_settings();
     save_settings(&settings, icon_visible);
-    let shared = Arc::new(Mutex::new(settings));
+    let shared = Arc::new(SettingsHandle::new(settings));
 
     let worker = shared.clone();
     std::thread::Builder::new()
@@ -131,7 +135,13 @@ fn run_app() {
     ui::start(shared, icon_visible, saver);
 }
 
-fn gestures(shared: Arc<Mutex<Settings>>) {
+/// Read once: `std::env::var` allocates, and the frame loop must not.
+fn debug_logging() -> bool {
+    static DEBUG: OnceLock<bool> = OnceLock::new();
+    *DEBUG.get_or_init(|| std::env::var("TRACKCONTROL_DEBUG").as_deref() == Ok("1"))
+}
+
+fn gestures(shared: Arc<SettingsHandle>) {
     let gesture_active = Arc::new(AtomicBool::new(false));
     let mut platform = MacPlatform::new(gesture_active.clone());
     let (tx, rx) = channel();
@@ -143,6 +153,11 @@ fn gestures(shared: Arc<Mutex<Settings>>) {
     let mut recognizer = Recognizer::default();
     let mut runner = ActionRunner::new();
     let mut last_frame = Instant::now();
+    // One buffer for the whole run, so a moving finger never allocates.
+    let mut events = Vec::with_capacity(2);
+    let mut current = shared.snapshot();
+    let mut seen = 0;
+    let debug = debug_logging();
 
     eprintln!(
         "track control: running (scroll suppression {}, accessibility {})",
@@ -157,19 +172,24 @@ fn gestures(shared: Arc<Mutex<Settings>>) {
         }
 
         match rx.recv_timeout(WATCHDOG) {
-            Ok(points) => {
+            Ok(frame) => {
                 last_frame = Instant::now();
-                let settings = shared.lock().map(|s| s.clone()).unwrap_or_default();
-                recognizer.set_edge_zone(settings.edge_zone());
-
-                if std::env::var("TRACKCONTROL_DEBUG").as_deref() == Ok("1") {
-                    eprintln!("frame: {} contact(s)", points.len());
+                // The lock is taken only when the window actually saved something.
+                if let Some(settings) = shared.changed_since(&mut seen) {
+                    recognizer.set_edge_zone(settings.edge_zone());
+                    current = settings;
                 }
-                for event in recognizer.process(&points) {
-                    match event {
+
+                if debug {
+                    eprintln!("frame: {} contact(s)", frame.points().len());
+                }
+                events.clear();
+                recognizer.process_into(frame.points(), &mut events);
+                for event in &events {
+                    match *event {
                         SwipeEvent::Began(side) => {
                             gesture_active.store(true, Ordering::SeqCst);
-                            runner.began(side, &settings, &mut platform);
+                            runner.began(side, &current, &mut platform);
                         }
                         SwipeEvent::Changed(side, delta) => {
                             runner.changed(side, delta, &mut platform);

@@ -8,7 +8,7 @@
 //! gesture loop lives on a worker thread and shares [`Settings`] through `SHARED`.
 
 use std::cell::RefCell;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, OnceLock};
 
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
@@ -21,7 +21,7 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{NSObjectProtocol, NSPoint, NSRect, NSSize, NSString, NSURL};
 
-use trackcontrol_core::{Action, Settings, Side};
+use trackcontrol_core::{Action, Settings, SettingsHandle, Side};
 
 use crate::system;
 
@@ -30,7 +30,7 @@ use crate::system;
 pub type Saver = Arc<dyn Fn(&Settings, bool) + Send + Sync>;
 
 struct SharedSettings {
-    settings: Arc<Mutex<Settings>>,
+    settings: Arc<SettingsHandle>,
     save: Saver,
 }
 
@@ -38,17 +38,15 @@ static SHARED: OnceLock<Arc<SharedSettings>> = OnceLock::new();
 
 fn with_settings<R>(body: impl FnOnce(&mut Settings) -> R) -> Option<R> {
     let shared = SHARED.get()?;
-    let mut guard = shared.settings.lock().ok()?;
-    let result = body(&mut guard);
+    let result = shared.settings.update(body)?;
     let icon_visible = UI.with(|ui| ui.borrow().icon_visible);
-    (shared.save)(&guard, icon_visible);
+    (shared.save)(&shared.settings.snapshot(), icon_visible);
     Some(result)
 }
 
 fn read_settings<R>(body: impl FnOnce(&Settings) -> R) -> Option<R> {
     let shared = SHARED.get()?;
-    let guard = shared.settings.lock().ok()?;
-    Some(body(&guard))
+    Some(body(&shared.settings.snapshot()))
 }
 
 /// Everything the window owns; kept in a thread-local because it is main-thread
@@ -145,9 +143,7 @@ define_class!(
             });
             let icon_visible = UI.with(|ui| ui.borrow().icon_visible);
             if let Some(shared) = SHARED.get() {
-                if let Ok(guard) = shared.settings.lock() {
-                    (shared.save)(&guard, icon_visible);
-                }
+                (shared.save)(&shared.settings.snapshot(), icon_visible);
             }
             apply_menu_bar_visibility();
         }
@@ -203,7 +199,7 @@ impl AppDelegate {
 /// session cannot look at the screen.
 pub fn check(settings: Settings, icon_visible: bool) {
     let _ = SHARED.set(Arc::new(SharedSettings {
-        settings: Arc::new(Mutex::new(settings)),
+        settings: Arc::new(SettingsHandle::new(settings)),
         save: Arc::new(|_, _| {}),
     }));
     UI.with(|ui| ui.borrow_mut().icon_visible = icon_visible);
@@ -237,7 +233,7 @@ pub fn check(settings: Settings, icon_visible: bool) {
     let notice_hidden = unsafe { built.notice.isHidden() };
     println!("notice hidden: {notice_hidden}");
 }
-pub fn start(settings: Arc<Mutex<Settings>>, icon_visible: bool, save: Saver) {
+pub fn start(settings: Arc<SettingsHandle>, icon_visible: bool, save: Saver) {
     let _ = SHARED.set(Arc::new(SharedSettings { settings, save }));
     UI.with(|ui| ui.borrow_mut().icon_visible = icon_visible);
 

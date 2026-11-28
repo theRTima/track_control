@@ -12,7 +12,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::Sender;
 use std::sync::Arc;
 
-use trackcontrol_core::{Controls, TouchPoint};
+use trackcontrol_core::{Controls, Frame};
 
 pub struct MacPlatform {
     bridge: Option<multitouch::Bridge>,
@@ -32,7 +32,7 @@ impl MacPlatform {
     }
 
     /// Starts the built-in trackpad; every frame is sent to `sink`.
-    pub fn start_touches(&mut self, sink: Sender<Vec<TouchPoint>>) -> bool {
+    pub fn start_touches(&mut self, sink: Sender<Frame>) -> bool {
         self.bridge = multitouch::Bridge::start(sink);
         self.bridge.is_some()
     }

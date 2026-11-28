@@ -6,7 +6,7 @@ use std::ptr::null_mut;
 use std::sync::atomic::{AtomicPtr, Ordering};
 use std::sync::mpsc::Sender;
 
-use trackcontrol_core::TouchPoint;
+use trackcontrol_core::{Frame, TouchPoint};
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -64,7 +64,7 @@ type FrameCallback = unsafe extern "C" fn(
     frame: c_int,
 );
 
-static SINK: AtomicPtr<Sender<Vec<TouchPoint>>> = AtomicPtr::new(null_mut());
+static SINK: AtomicPtr<Sender<Frame>> = AtomicPtr::new(null_mut());
 
 extern "C" {
     fn dlopen(path: *const c_char, mode: i32) -> *mut c_void;
@@ -87,7 +87,7 @@ pub struct Bridge {
 
 impl Bridge {
     /// Loads the framework and starts the built-in trackpad.
-    pub fn start(sink: Sender<Vec<TouchPoint>>) -> Option<Self> {
+    pub fn start(sink: Sender<Frame>) -> Option<Self> {
         let path = CString::new(
             "/System/Library/PrivateFrameworks/MultitouchSupport.framework/MultitouchSupport",
         )
@@ -174,7 +174,8 @@ unsafe extern "C" fn frame_callback(
     _timestamp: f64,
     _frame: c_int,
 ) {
-    let mut points = Vec::with_capacity(count.max(0) as usize);
+    // Sent by value: no allocation on the driver's callback thread.
+    let mut frame = Frame::new();
     if count > 0 && !touches.is_null() {
         let touches = touches as *const MtTouch;
         for index in 0..count as usize {
@@ -182,7 +183,7 @@ unsafe extern "C" fn frame_callback(
             if !TOUCHING.contains(&touch.state) {
                 continue;
             }
-            points.push(TouchPoint::new(
+            frame.push(TouchPoint::new(
                 touch.normalized.position.x,
                 touch.normalized.position.y,
             ));
@@ -191,7 +192,7 @@ unsafe extern "C" fn frame_callback(
     let sink = SINK.load(Ordering::SeqCst);
     if !sink.is_null() {
         let sender = unsafe { &*sink };
-        let _ = sender.send(points);
+        let _ = sender.send(frame);
     }
 }
 

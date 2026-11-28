@@ -71,20 +71,28 @@ impl Recognizer {
     ///
     /// `fingers` holds only the contacts that are actually touching.
     pub fn process(&mut self, fingers: &[TouchPoint]) -> Vec<SwipeEvent> {
+        let mut events = Vec::with_capacity(1);
+        self.process_into(fingers, &mut events);
+        events
+    }
+
+    /// Same as [`Recognizer::process`], but appends to `events`: the frame loop
+    /// keeps one buffer and never allocates while the fingers move.
+    pub fn process_into(&mut self, fingers: &[TouchPoint], events: &mut Vec<SwipeEvent>) {
         if fingers.is_empty() {
             self.waiting_for_release = false;
-            return self.finish();
+            self.finish_into(events);
+            return;
         }
         // A finished gesture ignores the rest of its own frames until release.
         if self.waiting_for_release {
-            return Vec::new();
+            return;
         }
         if fingers.len() != 2 {
-            return if self.active_side.is_none() {
-                Vec::new()
-            } else {
-                self.cancel()
-            };
+            if self.active_side.is_some() {
+                self.cancel_into(events);
+            }
+            return;
         }
 
         let (first, second) = (fingers[0], fingers[1]);
@@ -95,44 +103,41 @@ impl Recognizer {
                 (self.perpendicular(side, first) + self.perpendicular(side, second)) / 2.0;
 
             if (perpendicular - self.anchor_perpendicular).abs() > self.tuning.drift_limit {
-                return self.cancel();
+                self.cancel_into(events);
+                return;
             }
 
             let delta = along - self.last_along;
             self.last_along = along;
-            return if delta == 0.0 {
-                Vec::new()
-            } else {
-                vec![SwipeEvent::Changed(side, delta)]
-            };
+            if delta != 0.0 {
+                events.push(SwipeEvent::Changed(side, delta));
+            }
+            return;
         }
 
         let Some(side) = self.common_edge(first, second) else {
-            return Vec::new();
+            return;
         };
         self.active_side = Some(side);
         self.last_along = self.along(side, first) / 2.0 + self.along(side, second) / 2.0;
         self.anchor_perpendicular =
             self.perpendicular(side, first) / 2.0 + self.perpendicular(side, second) / 2.0;
-        vec![SwipeEvent::Began(side)]
+        events.push(SwipeEvent::Began(side));
     }
 
-    fn finish(&mut self) -> Vec<SwipeEvent> {
-        match self.active_side.take() {
-            None => Vec::new(),
-            Some(side) => {
-                self.waiting_for_release = true;
-                vec![SwipeEvent::Ended(side)]
-            }
+    fn finish_into(&mut self, events: &mut Vec<SwipeEvent>) {
+        if let Some(side) = self.active_side.take() {
+            self.waiting_for_release = true;
+            events.push(SwipeEvent::Ended(side));
         }
     }
 
-    fn cancel(&mut self) -> Vec<SwipeEvent> {
+    fn cancel_into(&mut self, events: &mut Vec<SwipeEvent>) {
         if self.active_side.take().is_none() {
-            return Vec::new();
+            return;
         }
         self.waiting_for_release = true;
-        vec![SwipeEvent::Cancelled]
+        events.push(SwipeEvent::Cancelled);
     }
 
     /// Both fingers must sit in the zone of the same edge, and one of them must

@@ -14,6 +14,47 @@ impl TouchPoint {
     }
 }
 
+/// The most contacts a single frame can carry; a trackpad reports at most ten.
+pub const MAX_CONTACTS: usize = 10;
+
+/// One contact frame, passed by value so the driver callback allocates nothing.
+#[derive(Clone, Copy, Debug)]
+pub struct Frame {
+    points: [TouchPoint; MAX_CONTACTS],
+    count: u8,
+}
+
+impl Frame {
+    pub fn new() -> Self {
+        Self {
+            points: [TouchPoint::new(0.0, 0.0); MAX_CONTACTS],
+            count: 0,
+        }
+    }
+
+    /// Extra contacts beyond [`MAX_CONTACTS`] are dropped; no trackpad sends them.
+    pub fn push(&mut self, point: TouchPoint) {
+        if (self.count as usize) < MAX_CONTACTS {
+            self.points[self.count as usize] = point;
+            self.count += 1;
+        }
+    }
+
+    pub fn points(&self) -> &[TouchPoint] {
+        &self.points[..self.count as usize]
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.count == 0
+    }
+}
+
+impl Default for Frame {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// The four edges a gesture can start from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Side {
