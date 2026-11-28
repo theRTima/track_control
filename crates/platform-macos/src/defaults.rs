@@ -1,5 +1,5 @@
-//! The same `com.rtima.trackcontrol` user defaults the Swift app writes, so the
-//! two builds share one set of settings.
+//! The `com.rtima.trackcontrol` user defaults: the keys the settings window
+//! writes and the gesture loop reads.
 
 use std::ffi::{c_char, c_double, c_void, CStr, CString};
 use std::ptr::null;
@@ -107,7 +107,7 @@ unsafe fn copy_value(key: &str) -> Option<CFTypeRef> {
     }
 }
 
-/// Reads the domain; `None` when the Swift app never wrote anything.
+/// Reads the domain; `None` when nothing was ever written to it.
 /// The menu bar icon is UI state, so it comes back separately.
 pub fn load() -> Option<(Settings, bool)> {
     let mut settings = Settings::default();

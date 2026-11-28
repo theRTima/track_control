@@ -2,7 +2,7 @@
 // that are still unsafe read like the rest.
 #![allow(unused_unsafe)]
 
-//! Menu bar item and settings window: the same controls the Swift app shows.
+//! Menu bar item and settings window.
 //!
 //! AppKit is main-thread only, so everything here runs on the main thread; the
 //! gesture loop lives on a worker thread and shares [`Settings`] through `SHARED`.

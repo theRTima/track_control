@@ -1,14 +1,6 @@
 # macOS
 .DS_Store
 
-# Swift Package Manager
-.build/
-.swiftpm/
-DerivedData/
-*.xcodeproj
-xcuserdata/
-*.xcuserstate
-
 # Editor state
 .vscode/
 

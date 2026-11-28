@@ -52,8 +52,8 @@ fn usage() {
     );
 }
 
-/// The Swift app keeps its settings in `com.rtima.trackcontrol`; use those when
-/// they exist, and fall back to the file the Rust build writes.
+/// Settings live in the `com.rtima.trackcontrol` domain; the file is the fallback
+/// for a machine where that domain does not exist yet.
 fn load_settings() -> (Settings, bool) {
     defaults::load().unwrap_or_else(|| (Settings::load(&settings_path()), true))
 }

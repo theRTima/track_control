@@ -1,4 +1,4 @@
-//! The behaviour that was pinned by `Tests/SelfTest/main.swift`, case by case.
+//! The gesture rules, one case at a time.
 
 use trackcontrol_core::recognizer::{Recognizer, Tuning};
 use trackcontrol_core::types::{Side, SwipeEvent, TouchPoint};
