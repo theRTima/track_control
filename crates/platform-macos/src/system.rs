@@ -1,7 +1,6 @@
 //! Display brightness, the system media keys, and the Accessibility check.
 
 use std::ffi::{c_char, c_void, CString};
-use std::ptr::null_mut;
 use std::sync::OnceLock;
 
 type BrightnessGetter = unsafe extern "C" fn(u32, *mut f32) -> i32;
@@ -16,6 +15,8 @@ struct DisplayServices {
 extern "C" {
     fn CGMainDisplayID() -> u32;
     fn CGEventCreateKeyboardEvent(source: *mut c_void, key: u16, down: bool) -> *mut c_void;
+    fn CGEventSourceCreate(state: i32) -> *mut c_void;
+    fn CGEventCreate(source: *mut c_void) -> *mut c_void;
     fn CGEventSetType(event: *mut c_void, kind: u32);
     fn CGEventSetIntegerValueField(event: *mut c_void, field: u32, value: i64);
     fn CGEventPost(tap: u32, event: *mut c_void);
@@ -143,6 +144,48 @@ pub fn request_accessibility() {
     }
 }
 
+/// The source every posted key comes from. A key event built without one drags
+/// the system through a setup it only does once per event, about ten milliseconds
+/// each — a swipe posts sixteen of them — while an event from a shared source
+/// costs nothing. This is the difference between a swipe that trails the finger
+/// and one that does not.
+fn event_source() -> *mut c_void {
+    static SOURCE: OnceLock<usize> = OnceLock::new();
+    *SOURCE.get_or_init(|| unsafe {
+        let source = CGEventSourceCreate(0);
+        if source.is_null() {
+            return 0;
+        }
+        // The first event built from a source pays for that setup — tens of
+        // milliseconds — so it is paid once here, at launch, on an event that is
+        // thrown away, and the first swipe does not see it.
+        let warm = CGEventCreateKeyboardEvent(source, 0, true);
+        if !warm.is_null() {
+            CFRelease(warm as *const c_void);
+        }
+        source as usize
+    }) as *mut c_void
+}
+
+/// Pays the one-time costs of the event machinery — building an event from a
+/// source, and the first post to the tap — so the first swipe after launch is as
+/// quick as the ones after it. The event posted here is a null one, which the
+/// system ignores. Called when the platform is built.
+pub fn prepare_media_keys() {
+    let source = event_source();
+    if source.is_null() {
+        return;
+    }
+    let event = unsafe { CGEventCreate(source) };
+    if event.is_null() {
+        return;
+    }
+    unsafe {
+        CGEventPost(HID_EVENT_TAP, event);
+        CFRelease(event as *const c_void);
+    }
+}
+
 /// Posts one press and release of a system-defined key.
 ///
 /// The permission is not checked here: a gesture presses the key up to sixteen
@@ -150,7 +193,7 @@ pub fn request_accessibility() {
 /// and use [`accessibility_granted`] for it.
 pub fn post_media_key(key: i32) {
     for down in [true, false] {
-        let event = unsafe { CGEventCreateKeyboardEvent(null_mut(), 0, down) };
+        let event = unsafe { CGEventCreateKeyboardEvent(event_source(), 0, down) };
         if event.is_null() {
             continue;
         }
@@ -167,3 +210,4 @@ pub fn post_media_key(key: i32) {
         }
     }
 }
+
