@@ -104,6 +104,14 @@ pub struct Device {
     pub built_in: bool,
 }
 
+/// What the scanner should do with a device it found.
+enum Replacement {
+    /// Not seen before: start it.
+    New,
+    /// An older object with the same id, no longer running.
+    Replaces(*mut c_void),
+}
+
 /// Everything the scanner and the callback both need.
 struct Registry {
     devices: Vec<Device>,
@@ -144,12 +152,9 @@ impl Api {
         if list.is_null() {
             return 0;
         }
-        // The devices live inside this array, so it outlives the scan that found
-        // them; it is released when the app stops.
-        unsafe { CFRetain(list) };
-
         let count = unsafe { CFArrayGetCount(list) };
         let mut added = 0;
+
         for index in 0..count {
             let pointer = unsafe { CFArrayGetValueAtIndex(list, index) } as *mut c_void;
             if pointer.is_null() {
@@ -167,44 +172,23 @@ impl Api {
                 .map(|is_built_in| unsafe { is_built_in(pointer) })
                 .unwrap_or(true);
 
-            let Some(shared) = REGISTRY.get() else {
-                continue;
+            // Whether this device replaces one already known is decided under the
+            // lock; stopping the old one happens outside it, because the framework
+            // may wait for the callback, which takes the same lock.
+            let replaced = match self.lookup(pointer, id) {
+                Some(Replacement::New) => None,
+                Some(Replacement::Replaces(old)) => Some(old),
+                None => continue,
             };
-            {
-                let mut known = shared.lock().unwrap_or_else(|error| error.into_inner());
-                if known.pointers.contains(&pointer) {
-                    continue;
-                }
-                // The framework hands out a fresh object on every scan for a
-                // device that has not changed; the one already registered is kept
-                // alive by its array and reports itself running.
-                if let Some(index) = known.devices.iter().position(|device| device.id == id) {
-                    let existing = known.pointers[index];
-                    let running = self
-                        .is_running
-                        .map(|is_running| unsafe { is_running(existing) })
-                        .unwrap_or(false);
-                    if running {
-                        continue;
-                    }
-                }
-                // A trackpad that slept and woke is a new object with the id it had
-                // before: the old one is stopped and forgotten.
-                if let Some(index) = known.devices.iter().position(|device| device.id == id) {
-                    let old = known.pointers[index];
-                    unsafe { (self.stop)(old) };
-                    if known.active == old {
-                        known.active = null_mut();
-                    }
-                    known.devices.remove(index);
-                    known.pointers.remove(index);
-                }
+            if let Some(old) = replaced {
+                unsafe { (self.stop)(old) };
+                self.forget(old);
             }
 
-            let status = unsafe {
+            unsafe {
                 (self.register)(pointer, frame_callback, null_mut());
-                (self.start)(pointer, 0)
-            };
+            }
+            let status = unsafe { (self.start)(pointer, 0) };
             if status != 0 {
                 log_line(&format!(
                     "multitouch: {id} ({}) did not start: {status}",
@@ -217,23 +201,76 @@ impl Api {
                 describe(built_in)
             ));
 
-            let mut known = shared.lock().unwrap_or_else(|error| error.into_inner());
-            known.devices.push(Device { id, built_in });
-            known.pointers.push(pointer);
-            known.arrays.push(list);
-            added += 1;
+            // The device lives inside this array, so the array is kept for as long
+            // as the process runs: one reference for every device taken from it.
+            unsafe { CFRetain(list) };
+            if let Some(shared) = REGISTRY.get() {
+                let mut known = shared.lock().unwrap_or_else(|error| error.into_inner());
+                known.devices.push(Device { id, built_in });
+                known.pointers.push(pointer);
+                known.arrays.push(list);
+                added += 1;
+            }
         }
+
+        // The reference `MTDeviceCreateList` handed over; the devices hold their
+        // own.
         unsafe { CFRelease(list) };
         added
     }
 
-    fn stop_all(&self) {
-        let Some(registry) = REGISTRY.get() else {
+    /// `New` when the device should be started, `Replaces` when an older object
+    /// with the same id has to be stopped first, `None` when it is already known.
+    fn lookup(&self, pointer: *mut c_void, id: i64) -> Option<Replacement> {
+        let shared = REGISTRY.get()?;
+        let known = shared.lock().unwrap_or_else(|error| error.into_inner());
+        if known.pointers.contains(&pointer) {
+            return None;
+        }
+        let Some(old) = known.devices.iter().position(|device| device.id == id) else {
+            return Some(Replacement::New);
+        };
+        // The framework hands out a fresh object on every scan for a device that
+        // has not changed; the one already registered is kept alive by its array
+        // and reports itself running.
+        let running = self
+            .is_running
+            .map(|is_running| unsafe { is_running(known.pointers[old]) })
+            .unwrap_or(false);
+        if running {
+            None
+        } else {
+            Some(Replacement::Replaces(known.pointers[old]))
+        }
+    }
+
+    fn forget(&self, pointer: *mut c_void) {
+        let Some(shared) = REGISTRY.get() else {
             return;
         };
-        let registry = registry.lock().unwrap_or_else(|error| error.into_inner());
-        for pointer in &registry.pointers {
-            unsafe { (self.stop)(*pointer) };
+        let mut known = shared.lock().unwrap_or_else(|error| error.into_inner());
+        if let Some(index) = known.pointers.iter().position(|old| *old == pointer) {
+            known.devices.remove(index);
+            known.pointers.remove(index);
+        }
+        if known.active == pointer {
+            known.active = null_mut();
+        }
+    }
+
+    fn stop_all(&self) {
+        let Some(shared) = REGISTRY.get() else {
+            return;
+        };
+        // Taken out under the lock and stopped outside it, for the same reason as
+        // above; the list is emptied so a second stop does nothing.
+        let pointers = {
+            let mut known = shared.lock().unwrap_or_else(|error| error.into_inner());
+            known.active = null_mut();
+            std::mem::take(&mut known.pointers)
+        };
+        for pointer in pointers {
+            unsafe { (self.stop)(pointer) };
         }
     }
 }
@@ -333,6 +370,12 @@ impl Bridge {
     }
 
     pub fn stop(&mut self) {
+        self.shutdown();
+    }
+
+    /// Stops the scanner, then the devices, then the sink — in that order, and
+    /// only once however often it is called.
+    fn shutdown(&mut self) {
         self.running.store(false, Ordering::SeqCst);
         if let Some(scanner) = self.scanner.take() {
             let _ = scanner.join();
@@ -349,10 +392,7 @@ impl Bridge {
 
 impl Drop for Bridge {
     fn drop(&mut self) {
-        self.running.store(false, Ordering::SeqCst);
-        if let Some(scanner) = self.scanner.take() {
-            let _ = scanner.join();
-        }
+        self.shutdown();
     }
 }
 
