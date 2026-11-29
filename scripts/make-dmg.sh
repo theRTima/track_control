@@ -6,6 +6,10 @@
 # The apps inside are ad-hoc signed on purpose: the local development certificate
 # is only trusted on this machine, so a bundle signed with it would fail
 # verification everywhere else.
+#
+# This script and build-app.sh are the whole build: GitHub Actions calls them and
+# adds nothing of its own (.github/workflows/build.yml), so what runs there is what
+# runs here. It takes TRACKCONTROL_ARCHS to build the one architecture a runner has.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 

@@ -2,6 +2,11 @@
 # check job that runs the tests and the two linters, and a release job that puts
 # the disk images on the tag that started it.
 #
+# No build step lives here. The app and the images are made by scripts/build-app.sh
+# and scripts/make-dmg.sh, the same ones used on a development machine, so CI
+# cannot drift from what a local build produces; this file only says where it runs
+# and what is done with the result.
+#
 # The runners are the ones GitHub offers: macos-15 is Apple silicon and
 # macos-15-intel is Intel, one per architecture.
 #
