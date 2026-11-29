@@ -20,15 +20,6 @@ different setting in the app's settings window.
   <img src="Resources/settings-window.png" width="520" alt="Track Control settings window">
 </p>
 
-Default mapping:
-
-| Edge   | Setting             |
-| ------ | ------------------- |
-| Left   | Volume              |
-| Right  | Display brightness  |
-| Top    | Keyboard brightness |
-| Bottom | Nothing             |
-
 Swiping towards the increase end of the edge (upwards for the left and right
 edges, rightwards for the top and bottom edges) raises the value; swiping back
 lowers it. A swipe that covers a third of the edge changes the value by about a
