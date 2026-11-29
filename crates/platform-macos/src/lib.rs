@@ -1,6 +1,7 @@
 //! macOS backend: the system calls behind the core's `Controls` trait.
 
 pub mod audio;
+pub mod backlight;
 pub mod defaults;
 pub mod multitouch;
 pub mod ui;
@@ -15,9 +16,14 @@ use trackcontrol_core::runner::Controls;
 use trackcontrol_core::types::Frame;
 
 
+/// The sixteen steps the keyboard backlight has, the count the system key uses.
+const BACKLIGHT_STEPS: f32 = 16.0;
+
 pub struct MacPlatform {
     bridge: Option<multitouch::Bridge>,
     suppressor: Option<scroll::Suppressor>,
+    /// The system's own keyboard backlight client, when this Mac has one.
+    backlight: Option<backlight::KeyboardBacklight>,
     /// Handed in by the caller: it says when a swipe runs, and the scroll tap
     /// reads it. The platform never exposes the flag, only uses it.
     gesture_active: Arc<AtomicBool>,
@@ -28,6 +34,7 @@ impl MacPlatform {
         Self {
             bridge: None,
             suppressor: None,
+            backlight: backlight::KeyboardBacklight::new(),
             gesture_active,
         }
     }
@@ -101,9 +108,19 @@ impl Controls for MacPlatform {
         if steps == 0 {
             return;
         }
-        // The illumination keys move the light and draw the system overlay. Paced
-        // presses take up to half a second, so they run off the gesture loop: one
-        // worker takes the batches in order.
+        // The system's own client sets the level in one call, the way display
+        // brightness is written: the light follows the finger and stops when the
+        // swipe does, instead of a queue of key presses still running behind it.
+        if let Some(backlight) = &self.backlight {
+            if let Some(current) = backlight.brightness() {
+                backlight.set_brightness(current + steps as f32 / BACKLIGHT_STEPS);
+                return;
+            }
+        }
+
+        // Fallback for a Mac without that client: paced key presses. They take up
+        // to half a second, so they run off the gesture loop, one worker taking
+        // the batches in order.
         static QUEUE: std::sync::OnceLock<std::sync::mpsc::Sender<i32>> =
             std::sync::OnceLock::new();
         let queue = QUEUE.get_or_init(|| {
