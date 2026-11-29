@@ -16,6 +16,6 @@ objc2-app-kit = { version = "0.3", features = [
     "NSMenu", "NSMenuItem", "NSStatusBar", "NSStatusItem", "NSStatusBarButton",
     "NSButton", "NSTextField", "NSPopUpButton", "NSSlider", "NSBox",
     "NSStackView", "NSLayoutConstraint", "NSImage", "NSWorkspace", "NSColor",
-    "NSFont", "NSGraphics", "NSRunningApplication", "NSImageView", "NSScreen", "NSVisualEffectView",
+    "NSFont", "NSGraphics", "NSRunningApplication",
 ] }
 

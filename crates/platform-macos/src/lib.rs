@@ -1,7 +1,6 @@
 //! macOS backend: the system calls behind the core's `Controls` trait.
 
 pub mod audio;
-pub mod osd;
 pub mod defaults;
 pub mod multitouch;
 pub mod ui;
@@ -15,7 +14,6 @@ use std::sync::Arc;
 use trackcontrol_core::runner::Controls;
 use trackcontrol_core::types::Frame;
 
-use crate::osd::Osd;
 
 pub struct MacPlatform {
     bridge: Option<multitouch::Bridge>,
@@ -71,10 +69,9 @@ impl Controls for MacPlatform {
     }
 
     /// The system's brightness keys ignore posted events, so the level is written
-    /// straight through DisplayServices; the overlay is drawn by the app.
+    /// straight through DisplayServices, the framework the brightness slider uses.
     fn set_display_brightness(&mut self, value: f32) {
         system::set_display_brightness(value);
-        osd::show(Osd::DisplayBrightness, value);
     }
 
     fn volume_steps(&mut self, steps: i32) {
@@ -98,8 +95,6 @@ impl Controls for MacPlatform {
         for _ in 0..steps.abs() {
             system::post_media_key(key);
         }
-        osd::show(Osd::KeyboardBrightness, 1.0);
-        osd::show(Osd::Volume, audio::volume().unwrap_or(0.5));
     }
 
     fn backlight_steps(&mut self, steps: i32) {
