@@ -108,23 +108,21 @@ Save it and the daemon reloads on its next idle tick, no restart needed.
 
 ## Permissions
 
-Volume and display brightness work immediately. Two things need **Accessibility**
-access:
+The app asks for **Accessibility** the first time it runs, before the menu bar
+item appears: a small window explains why, opens the right pane of System
+Settings and closes itself as soon as the switch is on. Quit leaves the app
+closed — nothing runs without the permission.
+
+It is needed for:
 
 - blocking the scroll that would otherwise reach the app you are working in;
 - pressing the media keys, which is how volume and keyboard brightness move:
   without the permission the volume is written directly instead, so it still
   changes but the system HUD does not follow the swipe.
 
-Nothing is asked for at launch. The system prompt appears only when you choose
-Volume or Keyboard brightness for an edge — the two settings that press keys —
-or when you click the button in the app's settings window, which opens the right
-pane of System Settings. Display brightness and the gestures themselves need no
+Once granted, the window never appears again; the settings window has no
+permission controls. Display brightness and the gestures themselves need no
 permission at all.
-
-Without the permission the app still runs, the scroll simply goes through as
-well and keyboard brightness does nothing. A grant made while the app is running
-takes effect as soon as you come back to the app.
 
 ## How it works
 
@@ -141,6 +139,12 @@ The workspace is three crates:
 While a swipe runs the touchpad is grabbed with `EVIOCGRAB`, so the compositor
 receives no scroll until the fingers leave the edge; the grab is released on
 `Ended`, on `Cancelled` and by the half-second watchdog if the frames stop.
+
+Contact frames travel as a fixed `Frame` value — ten contacts, no allocation —
+and `Recognizer::process_into` writes into one buffer for the whole run, so a
+moving finger costs about 8 ns per frame and allocates nothing. The loop sleeps
+on the channel and only looks at the settings when the window has saved
+something.
 
 ## Checks
 

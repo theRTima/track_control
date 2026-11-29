@@ -40,6 +40,9 @@ for arch in $ARCHS; do
     # Drop local symbols: smaller, and the signature below covers the result.
     strip -x "$APP/Contents/MacOS/TrackControl"
     cp -f Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+    # The menu bar glyph: the app icon's silhouette, as a template image.
+    cp -f Resources/MenuBarIcon.png "$APP/Contents/Resources/MenuBarIcon.png"
+    cp -f Resources/MenuBarIcon@2x.png "$APP/Contents/Resources/MenuBarIcon@2x.png"
 
     cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

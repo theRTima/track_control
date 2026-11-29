@@ -590,7 +590,7 @@ dependencies = [
 
 [[package]]
 name = "trackcontrol"
-version = "0.3.0"
+version = "0.3.8"
 dependencies = [
  "trackcontrol-core",
  "trackcontrol-platform-linux",
@@ -598,11 +598,11 @@ dependencies = [
 
 [[package]]
 name = "trackcontrol-core"
-version = "0.3.0"
+version = "0.3.8"
 
 [[package]]
 name = "trackcontrol-platform-linux"
-version = "0.3.0"
+version = "0.3.8"
 dependencies = [
  "ksni",
  "libc",

@@ -202,7 +202,7 @@ fn read_events(
                         );
                         count += 1;
                     }
-                    let mut frame = Frame::new();
+                    let mut frame = Frame::default();
                     for point in &pending[..count] {
                         frame.push(*point);
                     }

@@ -32,7 +32,7 @@ fn frame(step: usize) -> Frame {
     // Two fingers hugging the left edge and moving up, which is the path that
     // produces a `Changed` event on every frame.
     let along = 0.2 + (step % 200) as f32 * 0.003;
-    let mut frame = Frame::new();
+    let mut frame = Frame::default();
     frame.push(TouchPoint::new(0.03, along));
     frame.push(TouchPoint::new(0.05, along + 0.02));
     frame

@@ -22,12 +22,6 @@ pub struct ActionRunner {
     carried_steps: f32,
 }
 
-impl Default for Action {
-    fn default() -> Self {
-        Action::None
-    }
-}
-
 impl ActionRunner {
     pub fn new() -> Self {
         Self::default()
