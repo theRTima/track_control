@@ -2,6 +2,9 @@
 # check job that runs the tests and the two linters, and a release job that puts
 # the disk images on the tag that started it.
 #
+# The runners are the ones GitHub offers: macos-15 is Apple silicon and
+# macos-15-intel is Intel, one per architecture.
+#
 # The bundles are ad-hoc signed here: the local development certificate the build
 # script prefers only exists on the development machine, and a bundle signed with
 # it would fail verification everywhere else.
@@ -23,7 +26,7 @@ env:
 jobs:
   checks:
     name: checks
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
 
@@ -53,11 +56,11 @@ jobs:
         include:
           # Apple silicon runner, Apple silicon build.
           - arch: arm64
-            runner: macos-14
+            runner: macos-15
             target: aarch64-apple-darwin
           # Intel runner, Intel build.
           - arch: x86_64
-            runner: macos-13
+            runner: macos-15-intel
             target: x86_64-apple-darwin
     steps:
       - uses: actions/checkout@v4
