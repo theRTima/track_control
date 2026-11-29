@@ -11,7 +11,9 @@ cd "$(dirname "$0")/.."
 
 VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 
-for ARCH in arm64 x86_64; do
+# One image per architecture by default; CI builds each on its own runner and
+# passes the one it has.
+for ARCH in ${TRACKCONTROL_ARCHS:-arm64 x86_64}; do
     APP="build/release/$ARCH/TrackControl.app"
     DMG="build/TrackControl-$VERSION-$ARCH.dmg"
     STAGE="build/stage-$ARCH"
