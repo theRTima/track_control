@@ -63,7 +63,7 @@ impl Tray {
             .spawn(move || unsafe { run(settings, ready_tx) })
             .ok()?;
 
-        let window = ready_rx.recv().ok()? as usize;
+        let window = ready_rx.recv().ok()?;
         if window == 0 {
             return None;
         }

@@ -12,14 +12,16 @@ cd "$(dirname "$0")/.."
 VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 
 for ARCH in arm64 x86_64; do
-    APP="build/$ARCH/TrackControl.app"
+    APP="build/release/$ARCH/TrackControl.app"
     DMG="build/TrackControl-$VERSION-$ARCH.dmg"
     STAGE="build/stage-$ARCH"
     MOUNT="build/mount-$ARCH"
 
     # The bundle for this image is ad-hoc signed; the development build in
-    # build/<arch>/ keeps its stable signature and its Accessibility grant.
-    TRACKCONTROL_ARCHS="$ARCH" TRACKCONTROL_SIGN_IDENTITY=- ./scripts/build-app.sh
+    # build/<arch>/ keeps its stable signature and its Accessibility grant, so
+    # these builds go to their own folder rather than over it.
+    TRACKCONTROL_BUILD_DIR=build/release TRACKCONTROL_ARCHS="$ARCH" \
+        TRACKCONTROL_SIGN_IDENTITY=- ./scripts/build-app.sh
 
     rm -rf "$STAGE" "$MOUNT"
     mkdir -p "$STAGE" "$MOUNT"

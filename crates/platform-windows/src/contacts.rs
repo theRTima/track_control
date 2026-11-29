@@ -228,10 +228,10 @@ fn decode(bytes: &[u8]) -> Option<Frame> {
     }
     let count = (bytes[1] & 0x1f) as usize;
     if count == 0 || bytes.len() < 2 + count * 5 {
-        return Some(Frame::new());
+        return Some(Frame::default());
     }
 
-    let mut frame = Frame::new();
+    let mut frame = Frame::default();
     for index in 0..count {
         let base = 2 + index * 5;
         let touching = bytes[base] & 0x01 != 0;
