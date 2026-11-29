@@ -30,6 +30,23 @@ fn main() {
             let (settings, _) = load_settings();
             gestures(Arc::new(SettingsHandle::new(settings)));
         }
+        Some("--test-backlight") => {
+            // Posts the illumination keys the way the app does when it runs
+            // normally, so the result can be compared with a swipe.
+            let steps: i32 = std::env::args()
+                .nth(2)
+                .and_then(|count| count.parse().ok())
+                .unwrap_or(3);
+            let mut platform = MacPlatform::new(Arc::new(AtomicBool::new(false)));
+            use trackcontrol_core::runner::Controls;
+            println!(
+                "accessibility {}, posting {steps} step(s)",
+                MacPlatform::accessibility_granted()
+            );
+            platform.backlight_steps(steps);
+            std::thread::sleep(std::time::Duration::from_millis(1200));
+            println!("posted");
+        }
         Some("--help" | "-h") => usage(),
         None => run_app(),
         Some(other) => {
@@ -120,8 +137,32 @@ fn probe() {
     platform.stop();
 }
 
+/// One line per launch, in the folder the settings live in: the app cannot print
+/// anywhere when the system starts it, and "does the bundle itself have the
+/// permission" is the question every odd report starts with.
+fn note_launch(accessibility: bool) {
+    use std::io::Write;
+    let path = settings_path().with_file_name("last-launch.log");
+    let seconds = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|since| since.as_secs())
+        .unwrap_or(0);
+    let line = format!(
+        "{seconds} version {} accessibility {accessibility}\n",
+        env!("CARGO_PKG_VERSION")
+    );
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        let _ = file.write_all(line.as_bytes());
+    }
+}
+
 /// Menu bar app: the gesture loop on a worker thread, AppKit on the main one.
 fn run_app() {
+    note_launch(MacPlatform::accessibility_granted());
     let (settings, icon_visible) = load_settings();
     save_settings(&settings, icon_visible);
     let shared = Arc::new(SettingsHandle::new(settings));

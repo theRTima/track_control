@@ -15,11 +15,12 @@ use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{define_class, msg_send, sel, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate, NSBackingStoreType,
-    NSBox, NSBoxType, NSButton, NSControlStateValueOff, NSControlStateValueOn, NSFont,
-    NSImage, NSMenu, NSMenuItem, NSPopUpButton, NSSlider, NSStatusBar, NSStatusItem, NSTextField,
+    NSButton, NSControlStateValueOff, NSControlStateValueOn, NSFont,
+    NSImage, NSMenu, NSMenuItem, NSPopUpButton, NSSlider,
+    NSStatusBar, NSStatusItem, NSTextField,
     NSTextAlignment, NSVariableStatusItemLength, NSView, NSWindow, NSWindowStyleMask, NSWorkspace,
 };
-use objc2_foundation::{NSObjectProtocol, NSPoint, NSRect, NSSize, NSString, NSURL};
+use objc2_foundation::{NSObjectProtocol, NSPoint, NSRect, NSSize, NSString, NSTimer, NSURL};
 
 use trackcontrol_core::settings::{Settings, SettingsHandle};
 use trackcontrol_core::types::{Action, Side};
@@ -58,10 +59,7 @@ struct Ui {
     window: Option<Retained<NSWindow>>,
     popups: Vec<(Side, Retained<NSPopUpButton>)>,
     slider_value: Option<Retained<NSTextField>>,
-    notice: Option<Retained<NSView>>,
     actions: Option<Retained<Actions>>,
-    /// Whether the current window was built with the Accessibility notice.
-    notice_shown: bool,
     /// Whether the menu bar icon is shown; UI state, not gesture config.
     icon_visible: bool,
     /// What the status item ended up showing, for `--ui-check`.
@@ -81,6 +79,22 @@ define_class!(
     struct Actions;
 
     impl Actions {
+        #[unsafe(method(checkPermission:))]
+        fn check_permission(&self, _timer: *mut AnyObject) {
+            if !system::accessibility_granted() {
+                return;
+            }
+            if let Some(mtm) = MainThreadMarker::new() {
+                NSApplication::sharedApplication(mtm).stop(None);
+            }
+        }
+
+        #[unsafe(method(askForAccessibility:))]
+        fn ask_for_accessibility(&self, _sender: *mut AnyObject) {
+            system::request_accessibility();
+            open_accessibility_pane();
+        }
+
         #[unsafe(method(openSettings:))]
         fn open_settings(&self, _sender: *mut AnyObject) {
             open_settings_window();
@@ -113,10 +127,6 @@ define_class!(
                 return;
             };
             with_settings(|settings| settings.set_action(side, action));
-            if action.needs_accessibility() && !system::accessibility_granted() {
-                system::request_accessibility();
-            }
-            refresh_notice();
         }
 
         #[unsafe(method(zoneChanged:))]
@@ -151,12 +161,6 @@ define_class!(
             apply_menu_bar_visibility();
         }
 
-        #[unsafe(method(grantAccessibility:))]
-        fn grant_accessibility(&self, _sender: *mut AnyObject) {
-            system::request_accessibility();
-            open_accessibility_pane();
-            refresh_notice();
-        }
     }
 );
 
@@ -179,16 +183,6 @@ define_class!(
     unsafe impl NSObjectProtocol for AppDelegate {}
 
     unsafe impl NSApplicationDelegate for AppDelegate {
-        #[unsafe(method(applicationDidBecomeActive:))]
-        fn did_become_active(&self, _app: &NSApplication) {
-            // The permission can be granted in System Settings while the window
-            // is open; refreshing here takes the notice away without a relaunch.
-            if std::env::var("TRACKCONTROL_DEBUG").as_deref() == Ok("1") {
-                eprintln!("ui: became active, checking the notice");
-            }
-            refresh_notice();
-        }
-
         #[unsafe(method(applicationShouldHandleReopen:hasVisibleWindows:))]
         fn should_handle_reopen(&self, _app: &NSApplication, _flag: bool) -> bool {
             if !UI.with(|ui| ui.borrow().icon_visible) {
@@ -263,8 +257,7 @@ pub fn check(settings: Settings, icon_visible: bool) {
     }
     let zone = unsafe { built.slider_value.stringValue() };
     println!("edge zone label: {zone}");
-    let notice_hidden = unsafe { built.notice.isHidden() };
-    println!("notice hidden: {notice_hidden}");
+
 }
 pub fn start(settings: Arc<SettingsHandle>, icon_visible: bool, save: Saver) {
     let _ = SHARED.set(Arc::new(SharedSettings { settings, save }));
@@ -276,6 +269,13 @@ pub fn start(settings: Arc<SettingsHandle>, icon_visible: bool, save: Saver) {
 
     let actions = Actions::new(mtm);
     UI.with(|ui| ui.borrow_mut().actions = Some(actions.clone()));
+
+    // Nothing works without the permission, so it is asked for before the app
+    // starts: the window waits until the switch is on, and Quit ends it here.
+    if !permission_gate(mtm) {
+        eprintln!("track control: accessibility was declined, quitting");
+        std::process::exit(0);
+    }
     let delegate = AppDelegate::new(mtm);
     unsafe { app.setDelegate(Some(ProtocolObject::from_ref(&*delegate))) };
     // Leak the delegate: NSApplication does not retain it.
@@ -395,9 +395,6 @@ fn open_settings_window() {
     let Some(mtm) = MainThreadMarker::new() else {
         return;
     };
-    // A window built before the permission was granted would still show its
-    // notice; rebuild it first so what opens matches what is allowed.
-    refresh_notice();
     let Some(actions) = UI.with(|ui| ui.borrow().actions.clone()) else {
         return;
     };
@@ -409,8 +406,6 @@ fn open_settings_window() {
             let mut ui = ui.borrow_mut();
             ui.popups = built.popups;
             ui.slider_value = Some(built.slider_value);
-            ui.notice = Some(built.notice);
-            ui.notice_shown = !system::accessibility_granted();
             ui.window = Some(built.window);
         });
     }
@@ -423,13 +418,10 @@ fn open_settings_window() {
     }
 }
 
-/// Window height depends on whether the Accessibility notice is shown.
+/// The window is the same height for everyone: the permission is asked for once,
+/// before the app starts, so there is nothing left to make room for.
 fn window_height() -> f64 {
-    if system::accessibility_granted() {
-        240.0
-    } else {
-        324.0
-    }
+    240.0
 }
 
 /// What the window owns, handed back to the caller so no `RefCell` borrow is
@@ -438,7 +430,6 @@ struct BuiltWindow {
     window: Retained<NSWindow>,
     popups: Vec<(Side, Retained<NSPopUpButton>)>,
     slider_value: Retained<NSTextField>,
-    notice: Retained<NSView>,
 }
 
 fn build_settings_window(mtm: MainThreadMarker, actions: &Retained<Actions>) -> BuiltWindow {
@@ -556,98 +547,9 @@ fn build_settings_window(mtm: MainThreadMarker, actions: &Retained<Actions>) -> 
         view.addSubview(&checkbox);
     }
 
-    // Accessibility notice.
-    let notice = unsafe {
-        NSView::initWithFrame(
-            NSView::alloc(mtm),
-            NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(width, 96.0)),
-        )
-    };
-    let separator = unsafe {
-        NSBox::initWithFrame(
-            NSBox::alloc(mtm),
-            NSRect::new(NSPoint::new(20.0, 88.0), NSSize::new(width - 40.0, 1.0)),
-        )
-    };
-    unsafe {
-        separator.setBoxType(NSBoxType::Separator);
-        notice.addSubview(&separator);
-    }
-    let text = wrapping_label(
-        mtm,
-        "Accessibility access is needed to keep the window from scrolling while you swipe, \
-         and for keyboard brightness, which presses the brightness keys for you.",
-        11.0,
-        width - 40.0,
-    );
-    unsafe {
-        text.setFrame(NSRect::new(NSPoint::new(20.0, 36.0), NSSize::new(width - 40.0, 46.0)));
-        text.setTextColor(Some(&objc2_app_kit::NSColor::secondaryLabelColor()));
-        notice.addSubview(&text);
-    }
-    let button = unsafe {
-        NSButton::buttonWithTitle_target_action(
-            &NSString::from_str("Open Accessibility settings…"),
-            Some(actions),
-            Some(sel!(grantAccessibility:)),
-            mtm,
-        )
-    };
-    unsafe {
-        button.setFrame(NSRect::new(NSPoint::new(18.0, 6.0), NSSize::new(230.0, 24.0)));
-        notice.addSubview(&button);
-        // With the permission granted the block is unnecessary, and the window
-        // is 84 pt shorter, so the controls sit where the notice would be.
-        notice.setHidden(system::accessibility_granted());
-        view.addSubview(&notice);
-    }
     unsafe { window.center() };
 
-    BuiltWindow { window, popups, slider_value, notice }
-}
-
-/// Shows or hides the notice, rebuilding the window when its height has to change.
-fn refresh_notice() {
-    let granted = system::accessibility_granted();
-    let Some(mtm) = MainThreadMarker::new() else { return };
-    let Some(actions) = UI.with(|ui| ui.borrow().actions.clone()) else { return };
-
-    let (has_window, notice_shown) = UI.with(|ui| {
-        let ui = ui.borrow();
-        (ui.window.is_some(), ui.notice_shown)
-    });
-    if !has_window {
-        return;
-    }
-    if notice_shown == !granted {
-        return;
-    }
-
-    let was_visible = UI.with(|ui| {
-        ui.borrow()
-            .window
-            .as_ref()
-            .map(|w| unsafe { w.isVisible() })
-            .unwrap_or(false)
-    });
-    if let Some(old) = UI.with(|ui| ui.borrow_mut().window.take()) {
-        unsafe { old.close() };
-    }
-    let built = build_settings_window(mtm, &actions);
-    if was_visible {
-        unsafe {
-            built.window.makeKeyAndOrderFront(None);
-            NSApplication::sharedApplication(mtm).activate();
-        }
-    }
-    UI.with(|ui| {
-        let mut ui = ui.borrow_mut();
-        ui.popups = built.popups;
-        ui.slider_value = Some(built.slider_value);
-        ui.notice = Some(built.notice);
-        ui.notice_shown = !granted;
-        ui.window = Some(built.window);
-    });
+    BuiltWindow { window, popups, slider_value }
 }
 
 fn open_accessibility_pane() {
@@ -659,17 +561,115 @@ fn open_accessibility_pane() {
     }
 }
 
+/// Appends a line to the same file the app notes each launch in; an alert that
+/// never appears leaves no other trace.
+fn trace(line: &str) {
+    use std::io::Write;
+    let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
+    let path = std::path::PathBuf::from(home)
+        .join("Library/Application Support/TrackControl")
+        .join("last-launch.log");
+    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        let _ = writeln!(file, "{line}");
+    }
+}
+
+/// The one thing the app cannot work without, asked for before anything else
+/// exists. Pressing Quit ends the app; once the switch is on it never appears
+/// again until the permission is taken away.
+fn permission_gate(mtm: MainThreadMarker) -> bool {
+    if system::accessibility_granted() {
+        return true;
+    }
+    trace("gate: no accessibility, showing the window");
+
+    let width = 470.0;
+    let height = 200.0;
+    let rect = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(width, height));
+    let window = unsafe {
+        NSWindow::initWithContentRect_styleMask_backing_defer(
+            NSWindow::alloc(mtm),
+            rect,
+            NSWindowStyleMask::Titled,
+            NSBackingStoreType::Buffered,
+            false,
+        )
+    };
+    unsafe {
+        window.setTitle(&NSString::from_str("Track Control"));
+        window.setReleasedWhenClosed(false);
+    }
+    let view = unsafe { NSView::initWithFrame(NSView::alloc(mtm), rect) };
+    unsafe { window.setContentView(Some(&view)) };
+
+    let heading = label(mtm, "Accessibility access is required", 14.0);
+    let body = label(
+        mtm,
+        "macOS uses it so the app can press the volume and keyboard\n\
+         brightness keys, and stop content scrolling under a swipe.\n\
+         Turn Track Control on in the list and this window closes by itself.",
+        11.0,
+    );
+    let actions = UI.with(|ui| ui.borrow().actions.clone());
+    let Some(actions) = actions else {
+        return false;
+    };
+    let app = NSApplication::sharedApplication(mtm);
+    let open = unsafe {
+        NSButton::buttonWithTitle_target_action(
+            &NSString::from_str("Open System Settings…"),
+            Some(&actions),
+            Some(sel!(askForAccessibility:)),
+            mtm,
+        )
+    };
+    let quit = unsafe {
+        NSButton::buttonWithTitle_target_action(
+            &NSString::from_str("Quit"),
+            Some(&actions),
+            Some(sel!(quitApp:)),
+            mtm,
+        )
+    };
+    unsafe {
+        heading.setFrame(NSRect::new(NSPoint::new(20.0, 148.0), NSSize::new(width - 40.0, 20.0)));
+        body.setFrame(NSRect::new(NSPoint::new(20.0, 62.0), NSSize::new(width - 40.0, 76.0)));
+        body.setTextColor(Some(&objc2_app_kit::NSColor::secondaryLabelColor()));
+        view.addSubview(&heading);
+        view.addSubview(&body);
+        open.setFrame(NSRect::new(NSPoint::new(18.0, 16.0), NSSize::new(190.0, 28.0)));
+        quit.setFrame(NSRect::new(NSPoint::new(216.0, 16.0), NSSize::new(76.0, 28.0)));
+        view.addSubview(&open);
+        view.addSubview(&quit);
+    }
+
+    // A window only reaches the screen once the application has finished
+    // launching, and finishing it means running it: the timer stops the run loop
+    // the moment the switch is flipped in System Settings.
+    let timer = unsafe {
+        NSTimer::scheduledTimerWithTimeInterval_target_selector_userInfo_repeats(
+            0.25,
+            &actions,
+            sel!(checkPermission:),
+            None,
+            true,
+        )
+    };
+    unsafe {
+        window.center();
+        window.makeKeyAndOrderFront(None);
+        app.finishLaunching();
+        app.activate();
+        app.run();
+        timer.invalidate();
+        window.close();
+    }
+    trace("gate: closed");
+    system::accessibility_granted()
+}
+
 fn label(mtm: MainThreadMarker, text: &str, size: f64) -> Retained<NSTextField> {
     let field = unsafe { NSTextField::labelWithString(&NSString::from_str(text), mtm) };
     unsafe { field.setFont(Some(&NSFont::systemFontOfSize(size))) };
-    field
-}
-
-fn wrapping_label(mtm: MainThreadMarker, text: &str, size: f64, width: f64) -> Retained<NSTextField> {
-    let field = unsafe { NSTextField::wrappingLabelWithString(&NSString::from_str(text), mtm) };
-    unsafe {
-        field.setFont(Some(&NSFont::systemFontOfSize(size)));
-        field.setPreferredMaxLayoutWidth(width);
-    }
     field
 }
