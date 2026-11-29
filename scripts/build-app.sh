@@ -3,6 +3,10 @@
 #
 #   ./scripts/build-app.sh                 # arm64 and x86_64
 #   TRACKCONTROL_ARCHS=arm64 ./scripts/build-app.sh
+#
+# The build lives here, not in the workflow: Actions runs make-dmg.sh, which runs
+# this, and passes TRACKCONTROL_ARCHS and TRACKCONTROL_SIGN_IDENTITY ("-" for
+# ad-hoc on a machine without the local certificate).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 

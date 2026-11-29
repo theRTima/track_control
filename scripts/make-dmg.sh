@@ -6,12 +6,18 @@
 # The apps inside are ad-hoc signed on purpose: the local development certificate
 # is only trusted on this machine, so a bundle signed with it would fail
 # verification everywhere else.
+#
+# This script and build-app.sh are the whole build: GitHub Actions calls them and
+# adds nothing of its own (.github/workflows/build.yml), so what runs there is what
+# runs here. It takes TRACKCONTROL_ARCHS to build the one architecture a runner has.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 
-for ARCH in arm64 x86_64; do
+# One image per architecture by default; CI builds each on its own runner and
+# passes the one it has.
+for ARCH in ${TRACKCONTROL_ARCHS:-arm64 x86_64}; do
     APP="build/release/$ARCH/TrackControl.app"
     DMG="build/TrackControl-$VERSION-$ARCH.dmg"
     STAGE="build/stage-$ARCH"
