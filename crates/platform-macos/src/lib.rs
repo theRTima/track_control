@@ -35,10 +35,19 @@ impl MacPlatform {
         }
     }
 
-    /// Starts the built-in trackpad; every frame is sent to `sink`.
+    /// Starts every trackpad the system has — the built-in one and any Magic
+    /// Trackpad — and sends every frame to `sink`.
     pub fn start_touches(&mut self, sink: Sender<Frame>) -> bool {
         self.bridge = multitouch::Bridge::start(sink);
         self.bridge.is_some()
+    }
+
+    /// The trackpads being listened to, for `--probe`.
+    pub fn trackpads(&self) -> Vec<multitouch::Device> {
+        self.bridge
+            .as_ref()
+            .map(|bridge| bridge.devices())
+            .unwrap_or_default()
     }
 
     /// Starts the scroll tap if Accessibility access is available; otherwise the

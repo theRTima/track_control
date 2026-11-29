@@ -8,6 +8,13 @@
   <a href="README.ru.md">Русская версия</a>
 </p>
 
+> **Branch `external-trackpad`** — the built-in trackpad and any Magic Trackpad
+> (Bluetooth or plugged in) are listened to together. The device list is looked at
+> again every two seconds, so a trackpad that was asleep or paired later starts
+> working without a relaunch; one device owns a swipe at a time, so two trackpads
+> cannot drive one gesture. `--probe` now prints every trackpad it found and
+> whether it is built-in or external.
+
 <p align="center">
   Volume, display brightness and keyboard backlight, from the four edges of your trackpad.
 </p>
