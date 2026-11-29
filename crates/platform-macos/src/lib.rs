@@ -1,7 +1,7 @@
 //! macOS backend: the system calls behind the core's `Controls` trait.
 
 pub mod audio;
-pub mod backlight;
+pub mod osd;
 pub mod defaults;
 pub mod multitouch;
 pub mod ui;
@@ -15,14 +15,11 @@ use std::sync::Arc;
 use trackcontrol_core::runner::Controls;
 use trackcontrol_core::types::Frame;
 
-/// The keyboard's own sixteen steps, the count the system keys use.
-const BACKLIGHT_STEPS: f32 = 16.0;
+use crate::osd::Osd;
 
 pub struct MacPlatform {
     bridge: Option<multitouch::Bridge>,
     suppressor: Option<scroll::Suppressor>,
-    /// The private CoreBrightness client, when this Mac has one.
-    backlight: Option<backlight::KeyboardBacklight>,
     /// Handed in by the caller: it says when a swipe runs, and the scroll tap
     /// reads it. The platform never exposes the flag, only uses it.
     gesture_active: Arc<AtomicBool>,
@@ -33,7 +30,6 @@ impl MacPlatform {
         Self {
             bridge: None,
             suppressor: None,
-            backlight: backlight::KeyboardBacklight::new(),
             gesture_active,
         }
     }
@@ -74,8 +70,11 @@ impl Controls for MacPlatform {
         system::display_brightness()
     }
 
+    /// The system's brightness keys ignore posted events, so the level is written
+    /// straight through DisplayServices; the overlay is drawn by the app.
     fn set_display_brightness(&mut self, value: f32) {
         system::set_display_brightness(value);
+        osd::show(Osd::DisplayBrightness, value);
     }
 
     fn volume_steps(&mut self, steps: i32) {
@@ -99,24 +98,16 @@ impl Controls for MacPlatform {
         for _ in 0..steps.abs() {
             system::post_media_key(key);
         }
+        osd::show(Osd::KeyboardBrightness, 1.0);
+        osd::show(Osd::Volume, audio::volume().unwrap_or(0.5));
     }
 
     fn backlight_steps(&mut self, steps: i32) {
         if steps == 0 {
             return;
         }
-        // The system's own client sets the level in one call, which is what makes
-        // the light follow the finger instead of a queue of key presses.
-        if let Some(backlight) = &self.backlight {
-            if let Some(current) = backlight.brightness() {
-                let target = current + steps as f32 / BACKLIGHT_STEPS;
-                backlight.set_brightness(target);
-                return;
-            }
-        }
-
-        // Fallback for a Mac where that client is missing: paced key presses,
-        // which take up to half a second, so they run off the gesture loop. One
+        // The illumination keys move the light and draw the system overlay. Paced
+        // presses take up to half a second, so they run off the gesture loop: one
         // worker takes the batches in order.
         static QUEUE: std::sync::OnceLock<std::sync::mpsc::Sender<i32>> =
             std::sync::OnceLock::new();

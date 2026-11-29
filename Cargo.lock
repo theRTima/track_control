@@ -187,7 +187,7 @@ dependencies = [
 
 [[package]]
 name = "trackcontrol"
-version = "0.3.6"
+version = "0.3.7"
 dependencies = [
  "trackcontrol-core",
  "trackcontrol-platform-macos",
@@ -195,11 +195,11 @@ dependencies = [
 
 [[package]]
 name = "trackcontrol-core"
-version = "0.3.6"
+version = "0.3.7"
 
 [[package]]
 name = "trackcontrol-platform-macos"
-version = "0.3.6"
+version = "0.3.7"
 dependencies = [
  "objc2",
  "objc2-app-kit",

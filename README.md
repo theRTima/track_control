@@ -108,6 +108,13 @@ Once granted, the window never appears again; the settings window has no
 permission controls. Display brightness and the gestures themselves need no
 permission at all.
 
+## The overlay
+
+Each change brings up the same panel macOS shows for its own brightness and
+volume keys: the system's pictures, the system's sixteen blocks, gone again after
+a moment. The app draws it because macOS draws that panel only for real keys and
+ignores the posted ones.
+
 ## How it works
 
 The workspace is three crates:

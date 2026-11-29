@@ -30,23 +30,6 @@ fn main() {
             let (settings, _) = load_settings();
             gestures(Arc::new(SettingsHandle::new(settings)));
         }
-        Some("--test-backlight") => {
-            // Posts the illumination keys the way the app does when it runs
-            // normally, so the result can be compared with a swipe.
-            let steps: i32 = std::env::args()
-                .nth(2)
-                .and_then(|count| count.parse().ok())
-                .unwrap_or(3);
-            let mut platform = MacPlatform::new(Arc::new(AtomicBool::new(false)));
-            use trackcontrol_core::runner::Controls;
-            println!(
-                "accessibility {}, posting {steps} step(s)",
-                MacPlatform::accessibility_granted()
-            );
-            platform.backlight_steps(steps);
-            std::thread::sleep(std::time::Duration::from_millis(1200));
-            println!("posted");
-        }
         Some("--help" | "-h") => usage(),
         None => run_app(),
         Some(other) => {
