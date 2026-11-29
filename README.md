@@ -8,12 +8,6 @@
   <a href="README.ru.md">Русская версия</a>
 </p>
 
-> **Branch `external-trackpad`** listens to the built-in trackpad and any Magic Trackpad
-> (Bluetooth or plugged in) together. It reads the device list again every two seconds,
-> so a trackpad that was asleep or paired later starts working without a relaunch; one
-> device owns a swipe at a time, so two trackpads won't steer one gesture. `--probe` now
-> prints every trackpad it found and whether it is built-in or external.
-
 <p align="center">
   Volume, display brightness and keyboard backlight, from the four edges of your trackpad.
 </p>
@@ -121,6 +115,14 @@ While a swipe runs, an event tap drops scrolling, momentum included, so the
 window underneath stays put. When macOS disables the tap for being slow, it turns
 itself back on. If a stream's end never arrives, the tap stops waiting and
 scrolling resumes.
+
+Every trackpad the framework reports is listened to — the built-in one and any
+Magic Trackpad, over Bluetooth or plugged in. The device list is read again every
+two seconds, so one that was asleep, or paired after the app started, joins
+without a relaunch. A swipe belongs to the device that put the fingers down, so
+two trackpads cannot steer one gesture; a device that goes quiet mid-swipe loses
+it after a second. `--probe` lists what was found and whether it is built-in or
+external.
 
 Contact frames travel as a fixed `Frame` value of ten contacts, with no
 allocation. `Recognizer::process_into` writes into one buffer for the whole run,
