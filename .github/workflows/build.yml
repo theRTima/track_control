@@ -28,11 +28,13 @@ jobs:
     name: checks
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - uses: dtolnay/rust-toolchain@stable
         with:
-          components: clippy
+          # rust-analyzer is what deslop-please indexes the workspace with; the
+          # runner image does not ship one for the toolchain.
+          components: clippy, rust-analyzer
 
       - uses: Swatinem/rust-cache@v2
 
@@ -63,7 +65,7 @@ jobs:
             runner: macos-15-intel
             target: x86_64-apple-darwin
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - uses: dtolnay/rust-toolchain@stable
         with:
