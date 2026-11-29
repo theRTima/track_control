@@ -96,6 +96,20 @@ fn probe() {
         println!("trackpad: not available");
         return;
     }
+    let trackpads = platform.trackpads();
+    let external = trackpads.iter().filter(|device| !device.built_in).count();
+    println!(
+        "trackpads: {} (built-in {}, external {external})",
+        trackpads.len(),
+        trackpads.len() - external
+    );
+    for device in &trackpads {
+        println!(
+            "  device {} ({})",
+            device.id,
+            if device.built_in { "built-in" } else { "external" }
+        );
+    }
     println!("scroll suppression: {}", platform.start_scroll_suppression());
 
     let deadline = Instant::now() + Duration::from_secs(5);
