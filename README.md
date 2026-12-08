@@ -113,8 +113,9 @@ The workspace is three crates:
 
 While a swipe runs, an event tap drops scrolling, momentum included, so the
 window underneath stays put. When macOS disables the tap for being slow, it turns
-itself back on. If a stream's end never arrives, the tap stops waiting and
-scrolling resumes.
+itself back on. A scroll that starts after the swipe is never dropped, and a
+stream whose end never arrives is given up on after 300 ms, so the next scroll
+goes through at once.
 
 Every trackpad the framework reports is listened to — the built-in one and any
 Magic Trackpad, over Bluetooth or plugged in. The device list is read again every
@@ -126,14 +127,14 @@ external.
 
 Contact frames travel as a fixed `Frame` value of ten contacts, with no
 allocation. `Recognizer::process_into` writes into one buffer for the whole run,
-so a moving finger costs about 8 ns per frame and allocates nothing. The loop
+so a moving finger costs about 13 ns per frame and allocates nothing. The loop
 sleeps on the channel and only looks at the settings when the window has saved
 something.
 
 ## Checks
 
 ```sh
-cargo test --workspace                                         # 12 recognizer cases
+cargo test --workspace                                         # 25 cases
 cargo run --release -p trackcontrol-core --example frame_cost  # cost of one frame
 deslop-please --allow .deslop-please.allow                     # architecture lints
 ```
