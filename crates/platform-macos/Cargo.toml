@@ -8,14 +8,9 @@ description = "macOS backend: MultitouchSupport contacts, display brightness, me
 [dependencies]
 trackcontrol-core = { path = "../core" }
 objc2 = "0.6"
-objc2-foundation = { version = "0.3", features = [
-    "NSString", "NSGeometry", "NSValue", "NSArray", "NSTimer",
-] }
+objc2-foundation = { version = "0.3", features = ["NSString", "NSGeometry", "NSTimer"] }
 objc2-app-kit = { version = "0.3", features = [
-    "NSApplication", "NSResponder", "NSWindow", "NSView", "NSControl",
-    "NSMenu", "NSMenuItem", "NSStatusBar", "NSStatusItem", "NSStatusBarButton",
-    "NSButton", "NSTextField", "NSPopUpButton", "NSSlider", "NSBox",
-    "NSStackView", "NSLayoutConstraint", "NSImage", "NSWorkspace", "NSColor",
-    "NSFont", "NSGraphics", "NSRunningApplication",
+    "NSApplication", "NSWindow", "NSView", "NSMenu", "NSMenuItem",
+    "NSStatusBar", "NSStatusItem", "NSButton", "NSTextField", "NSPopUpButton",
+    "NSSlider", "NSImage", "NSWorkspace", "NSColor", "NSFont",
 ] }
-
