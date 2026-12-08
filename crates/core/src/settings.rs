@@ -1,6 +1,3 @@
-//! Per-edge action mapping and the edge-zone width, stored as a small text
-//! file so the format is readable on every platform.
-
 use std::fmt;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
@@ -9,22 +6,17 @@ use std::path::Path;
 
 use crate::types::{Action, Side};
 
-/// Fraction of the trackpad that counts as "on the edge".
 pub const DEFAULT_EDGE_ZONE: f32 = 0.12;
 pub const MIN_EDGE_ZONE: f32 = 0.02;
 pub const MAX_EDGE_ZONE: f32 = 0.30;
 
 pub const DEFAULT_ACTIONS: [Action; 4] = [
-    Action::Volume,            // left
-    Action::DisplayBrightness, // right
     Action::KeyboardBrightness, // top
-    Action::None,              // bottom
+    Action::DisplayBrightness,  // right
+    Action::None,               // bottom
+    Action::Volume,             // left
 ];
 
-/// Settings shared by the window and the gesture loop.
-///
-/// The loop runs at the trackpad's frame rate, so it must not take a lock for
-/// every frame: it asks whether anything changed since it last looked.
 pub struct SettingsHandle {
     settings: Mutex<Settings>,
     version: AtomicU64,
@@ -38,7 +30,6 @@ impl SettingsHandle {
         }
     }
 
-    /// A copy of the settings, taken when a gesture starts or a window is built.
     pub fn snapshot(&self) -> Settings {
         self.settings
             .lock()
@@ -46,7 +37,6 @@ impl SettingsHandle {
             .unwrap_or_default()
     }
 
-    /// A copy only when something changed since `seen`; `seen` moves forward.
     pub fn changed_since(&self, seen: &mut u64) -> Option<Settings> {
         let version = self.version.load(Ordering::Acquire);
         if version == *seen {
@@ -57,7 +47,6 @@ impl SettingsHandle {
         Some(settings)
     }
 
-    /// Applies a change from the window and publishes a new version.
     pub fn update<R>(&self, change: impl FnOnce(&mut Settings) -> R) -> Option<R> {
         let mut guard = self.settings.lock().ok()?;
         let result = change(&mut guard);
@@ -91,14 +80,13 @@ impl Settings {
     }
 
     pub fn action(&self, side: Side) -> Action {
-        self.actions[side_index(side)]
+        self.actions[side.index()]
     }
 
     pub fn set_action(&mut self, side: Side, action: Action) {
-        self.actions[side_index(side)] = action;
+        self.actions[side.index()] = action;
     }
 
-    /// Reads the file, falling back to defaults for anything missing or broken.
     pub fn load(path: &Path) -> Self {
         let mut settings = Self::default();
         let Ok(text) = fs::read_to_string(path) else {
@@ -147,11 +135,23 @@ impl fmt::Display for Settings {
     }
 }
 
-fn side_index(side: Side) -> usize {
-    match side {
-        Side::Left => 0,
-        Side::Right => 1,
-        Side::Top => 2,
-        Side::Bottom => 3,
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_default_action_sits_on_the_side_it_is_meant_for() {
+        let settings = Settings::default();
+        assert_eq!(settings.action(Side::Left), Action::Volume);
+        assert_eq!(settings.action(Side::Right), Action::DisplayBrightness);
+        assert_eq!(settings.action(Side::Top), Action::KeyboardBrightness);
+        assert_eq!(settings.action(Side::Bottom), Action::None);
+    }
+
+    #[test]
+    fn every_side_has_its_own_slot() {
+        let mut slots: Vec<usize> = Side::ALL.into_iter().map(Side::index).collect();
+        slots.sort_unstable();
+        assert_eq!(slots, vec![0, 1, 2, 3]);
     }
 }
