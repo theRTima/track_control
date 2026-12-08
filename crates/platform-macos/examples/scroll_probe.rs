@@ -1,10 +1,3 @@
-//! Checks the scroll tap against synthetic scroll streams.
-//!
-//! `cargo run -p trackcontrol-platform-macos --example scroll_probe`
-//!
-//! A second tap behind ours counts what survives, so the output says how many
-//! events of each kind reached the rest of the system.
-
 use std::ffi::c_void;
 use std::ptr::null_mut;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
@@ -88,8 +81,6 @@ unsafe extern "C" fn count_callback(
     if kind == SCROLL_WHEEL_EVENT {
         let continuous = unsafe { CGEventGetIntegerValueField(event, FIELD_IS_CONTINUOUS) } != 0;
         let momentum = unsafe { CGEventGetIntegerValueField(event, FIELD_MOMENTUM_PHASE) };
-        // Line-unit events carry the deltas in 11/12; the system converts some
-        // to fixed point in 93/94, so read whichever is filled.
         let mut delta1 = unsafe { CGEventGetIntegerValueField(event, 11) };
         let mut delta2 = unsafe { CGEventGetIntegerValueField(event, 12) };
         if delta1 == 0 && delta2 == 0 {
@@ -111,7 +102,6 @@ unsafe extern "C" fn count_callback(
     event
 }
 
-/// A tap behind ours, so it sees only what we let through.
 fn start_listener() -> std::thread::JoinHandle<()> {
     std::thread::spawn(|| {
         let tap = unsafe {
@@ -144,8 +134,6 @@ fn post(continuous: bool, phase: i64, momentum: i64, vertical: i32, horizontal: 
         CGEventSetIntegerValueField(event, FIELD_IS_CONTINUOUS, if continuous { 1 } else { 0 });
         CGEventSetIntegerValueField(event, FIELD_SCROLL_PHASE, phase);
         CGEventSetIntegerValueField(event, FIELD_MOMENTUM_PHASE, momentum);
-        // Posted below the session tap, so our own filter sees it the way it
-        // sees a real trackpad.
         CGEventPost(HID_EVENT_TAP, event);
         CFRelease(event as *const c_void);
     }
@@ -176,7 +164,6 @@ fn main() {
     let _suppressor = trackcontrol_platform_macos::scroll::Suppressor::start(active.clone())
         .expect("scroll tap");
 
-    // A vertical swipe stream with nobody swiping: everything must arrive.
     reset();
     post(true, 1, 0, -3, 0);
     post(true, 2, 0, -5, 0);
@@ -184,8 +171,6 @@ fn main() {
     std::thread::sleep(Duration::from_millis(300));
     report("idle, vertical stream posted");
 
-    // The same stream while a swipe runs: nothing must arrive. The flag has to
-    // stay set while the events are being delivered, not only while posting.
     reset();
     active.store(true, Ordering::SeqCst);
     post(true, 1, 0, -3, 0);
@@ -200,7 +185,6 @@ fn main() {
     std::thread::sleep(Duration::from_millis(300));
     report("gesture over, momentum end arrives");
 
-    // A horizontal stream the person starts afterwards must arrive again.
     reset();
     post(true, 1, 0, 0, -6);
     post(true, 2, 0, 0, -4);
@@ -208,7 +192,32 @@ fn main() {
     std::thread::sleep(Duration::from_millis(300));
     report("after the swipe, horizontal stream");
 
-    // A mouse wheel during a swipe is the person scrolling, not our gesture.
+    reset();
+    active.store(true, Ordering::SeqCst);
+    post(true, 1, 0, -3, 0);
+    post(true, 2, 0, -5, 0);
+    post(true, 4, 0, -2, 0);
+    std::thread::sleep(Duration::from_millis(50));
+    active.store(false, Ordering::SeqCst);
+    post(true, 1, 0, 0, -6);
+    post(true, 2, 0, 0, -4);
+    post(true, 4, 0, 0, -1);
+    std::thread::sleep(Duration::from_millis(300));
+    report("no momentum end, then a fresh stream at once");
+
+    reset();
+    active.store(true, Ordering::SeqCst);
+    post(true, 1, 0, -3, 0);
+    post(true, 2, 0, -5, 0);
+    post(true, 4, 0, -2, 0);
+    active.store(false, Ordering::SeqCst);
+    std::thread::sleep(Duration::from_millis(500));
+    post(true, 1, 0, 0, -6);
+    post(true, 2, 0, 0, -4);
+    post(true, 4, 0, 0, -1);
+    std::thread::sleep(Duration::from_millis(300));
+    report("no momentum end, then a stream half a second later");
+
     reset();
     active.store(true, Ordering::SeqCst);
     post(false, 0, 0, -1, 0);
@@ -217,7 +226,6 @@ fn main() {
     active.store(false, Ordering::SeqCst);
     report("swipe, mouse wheel");
 
-    // Field numbers: what the tap reads back has to be what was set.
     post(true, 2, 0, 0, -5);
     std::thread::sleep(Duration::from_millis(200));
     println!(

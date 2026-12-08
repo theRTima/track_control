@@ -1,9 +1,3 @@
-//! Track Control: gestures on the trackpad edges, in Rust.
-//!
-//! By default the daemon runs together with the menu bar item and the settings
-//! window. `--headless` runs only the daemon, `--probe` prints what the platform
-//! layer can see, `--settings` shows the settings file.
-
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, RecvTimeoutError};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -16,7 +10,8 @@ use trackcontrol_core::settings::{Settings, SettingsHandle};
 use trackcontrol_core::types::SwipeEvent;
 use trackcontrol_platform_macos::{defaults, ui, MacPlatform};
 
-const WATCHDOG: Duration = Duration::from_millis(500);
+// A driver that stops sending frames mid-gesture must not leave scrolling blocked.
+const WATCHDOG: Duration = Duration::from_millis(250);
 
 fn main() {
     match std::env::args().nth(1).as_deref() {
@@ -52,8 +47,6 @@ fn usage() {
     );
 }
 
-/// Settings live in the `com.rtima.trackcontrol` domain; the file is the fallback
-/// for a machine where that domain does not exist yet.
 fn load_settings() -> (Settings, bool) {
     defaults::load().unwrap_or_else(|| (Settings::load(&settings_path()), true))
 }
@@ -66,6 +59,7 @@ fn save_settings(settings: &Settings, icon_visible: bool) {
     defaults::save(settings, icon_visible);
 }
 
+// ~/Library/Application Support/TrackControl, which also holds the launch log.
 fn settings_path() -> PathBuf {
     let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
     PathBuf::from(home)
@@ -134,9 +128,6 @@ fn probe() {
     platform.stop();
 }
 
-/// One line per launch, in the folder the settings live in: the app cannot print
-/// anywhere when the system starts it, and "does the bundle itself have the
-/// permission" is the question every odd report starts with.
 fn note_launch(accessibility: bool) {
     use std::io::Write;
     let path = settings_path().with_file_name("last-launch.log");
@@ -157,7 +148,6 @@ fn note_launch(accessibility: bool) {
     }
 }
 
-/// Menu bar app: the gesture loop on a worker thread, AppKit on the main one.
 fn run_app() {
     note_launch(MacPlatform::accessibility_granted());
     let (settings, icon_visible) = load_settings();
@@ -176,7 +166,6 @@ fn run_app() {
     ui::start(shared, icon_visible, saver);
 }
 
-/// Read once: `std::env::var` allocates, and the frame loop must not.
 fn debug_logging() -> bool {
     static DEBUG: OnceLock<bool> = OnceLock::new();
     *DEBUG.get_or_init(|| std::env::var("TRACKCONTROL_DEBUG").as_deref() == Ok("1"))
@@ -194,7 +183,6 @@ fn gestures(shared: Arc<SettingsHandle>) {
     let mut recognizer = Recognizer::default();
     let mut runner = ActionRunner::new();
     let mut last_frame = Instant::now();
-    // One buffer for the whole run, so a moving finger never allocates.
     let mut events = Vec::with_capacity(2);
     let mut current = shared.snapshot();
     let mut seen = 0;
@@ -207,7 +195,6 @@ fn gestures(shared: Arc<SettingsHandle>) {
     );
 
     loop {
-        // A grant made while the app runs takes effect without a relaunch.
         if !suppressed && MacPlatform::accessibility_granted() {
             suppressed = platform.start_scroll_suppression();
         }
@@ -215,7 +202,6 @@ fn gestures(shared: Arc<SettingsHandle>) {
         match rx.recv_timeout(WATCHDOG) {
             Ok(frame) => {
                 last_frame = Instant::now();
-                // The lock is taken only when the window actually saved something.
                 if let Some(settings) = shared.changed_since(&mut seen) {
                     recognizer.set_edge_zone(settings.edge_zone());
                     current = settings;
@@ -243,8 +229,6 @@ fn gestures(shared: Arc<SettingsHandle>) {
                 }
             }
             Err(RecvTimeoutError::Timeout) => {
-                // The driver stops sending frames mid-gesture: end it instead of
-                // leaving scrolling blocked forever.
                 if recognizer.is_active() && last_frame.elapsed() > WATCHDOG {
                     recognizer.reset();
                     gesture_active.store(false, Ordering::SeqCst);

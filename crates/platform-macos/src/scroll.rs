@@ -1,19 +1,3 @@
-//! Drops scroll events while a swipe is running, so adjusting the volume does
-//! not also scroll the window underneath.
-//!
-//! Two things make this harder than "drop while the gesture is active":
-//!
-//! * a two-finger swipe is a *scroll stream* — `began`, `changed`, `ended` — and
-//!   its momentum keeps arriving after the fingers leave the edge. Dropping only
-//!   the events that arrive while the gesture is active lets that tail through,
-//!   which is what panned the window sideways just after a horizontal swipe;
-//! * macOS disables an event tap it thinks is slow, and the tap then stops
-//!   seeing events until it is enabled again.
-//!
-//! So the tap remembers the stream that started inside a gesture and swallows it
-//! to its end, leaves discrete mouse wheels alone, and re-enables itself when
-//! the system turns it off.
-
 use std::ffi::c_void;
 use std::ptr::null_mut;
 use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
@@ -54,39 +38,35 @@ const SESSION_EVENT_TAP: u32 = 1;
 const HEAD_INSERT_EVENT_TAP: u32 = 0;
 const TAP_OPTION_DEFAULT: u32 = 0;
 const SCROLL_WHEEL_EVENT: u32 = 22;
+// The two notification kinds the system sends a tap when it turns it off.
 const TAP_DISABLED_BY_TIMEOUT: u32 = 0xFFFF_FFFE;
 const TAP_DISABLED_BY_USER_INPUT: u32 = 0xFFFF_FFFF;
 
-/// `CGEventField` values that describe a scroll stream.
+// CGEventField numbers: isContinuous, scrollPhase and momentumPhase.
 const FIELD_IS_CONTINUOUS: u32 = 88;
 const FIELD_SCROLL_PHASE: u32 = 99;
 const FIELD_MOMENTUM_PHASE: u32 = 123;
 
-#[cfg_attr(not(test), allow(dead_code))]
+// CGScrollPhase began, CGScrollMomentumPhase ended.
 const PHASE_BEGAN: i64 = 1;
 const MOMENTUM_ENDED: i64 = 4;
 
-/// A stream is given up on when no event follows for this long: the system
-/// normally ends it, but a missed "ended" must not block scrolling for good.
-const STALE_STREAM: std::time::Duration = std::time::Duration::from_millis(1500);
+// A stream whose end never arrives must not block scrolling for good.
+const STALE_STREAM: std::time::Duration = std::time::Duration::from_millis(300);
 
 type TapCallback =
     unsafe extern "C" fn(proxy: *mut c_void, kind: u32, event: *mut c_void, refcon: *mut c_void)
         -> *mut c_void;
 
-/// What one scroll event says about the stream it belongs to.
 #[derive(Clone, Copy, Debug, Default)]
 struct ScrollStream {
-    /// Trackpad scrolling is continuous; a mouse wheel is not.
     continuous: bool,
     phase: i64,
     momentum: i64,
 }
 
-/// The decision itself, kept apart from the plumbing so it can be tested.
 #[derive(Debug, Default)]
 struct Suppression {
-    /// A stream began while a swipe was running, so it is swallowed to its end.
     stream_open: bool,
     last_drop: Option<Instant>,
 }
@@ -94,10 +74,6 @@ struct Suppression {
 impl Suppression {
     fn decide(&mut self, active: bool, event: ScrollStream, now: Instant) -> bool {
         if active {
-            // Whatever stream is in flight is the swipe's own: the `began` event
-            // arrives before the recognizer has seen enough frames to call it a
-            // gesture, so waiting for that phase would let the tail through.
-            // Only a continuous stream has momentum to swallow afterwards.
             if event.continuous {
                 self.stream_open = true;
             }
@@ -105,8 +81,12 @@ impl Suppression {
             return true;
         }
 
-        // The tail of the swipe's own stream: its `ended` event and the momentum
-        // that follows the fingers. A mouse wheel has none of that.
+        // Momentum never carries a `began`, so this is a new scroll, not the tail.
+        if event.phase == PHASE_BEGAN {
+            self.stream_open = false;
+            return false;
+        }
+
         if !self.stream_open || !event.continuous {
             return false;
         }
@@ -129,18 +109,14 @@ impl Suppression {
     }
 }
 
-/// The tap handle and the flag it reads; both live in the tap's refcon.
 struct TapState {
     tap: AtomicPtr<c_void>,
     active: Arc<AtomicBool>,
 }
 
-/// The tap itself; the "is a gesture running" flag belongs to the platform and
-/// is shared with it, so nothing outside needs to know this type's state.
 pub struct Suppressor {
     run_loop: *mut c_void,
     thread: Option<JoinHandle<()>>,
-    /// The refcon the callbacks read, freed once the tap has stopped.
     state: usize,
 }
 
@@ -150,7 +126,6 @@ impl Suppressor {
             tap: AtomicPtr::new(null_mut()),
             active,
         }));
-        // A raw pointer is not Send; the address travels as a number.
         let address = state as usize;
         let (ready_tx, ready_rx) = std::sync::mpsc::channel::<usize>();
 
@@ -173,8 +148,6 @@ impl Suppressor {
                     let _ = ready_tx.send(0);
                     return;
                 }
-                // The callback needs the handle to re-enable a tap that the
-                // system turned off.
                 unsafe { &*state }.tap.store(tap, Ordering::SeqCst);
 
                 let run_loop = unsafe { CFRunLoopGetCurrent() };
@@ -191,7 +164,6 @@ impl Suppressor {
                 }
             });
         let Ok(thread) = thread else {
-            // Nothing runs, so the refcon has no reader: free it here.
             drop(unsafe { Box::from_raw(state) });
             return None;
         };
@@ -244,8 +216,6 @@ unsafe extern "C" fn tap_callback(
     }
     let state = unsafe { &*(refcon as *const TapState) };
 
-    // The system disables a tap that looks slow. Without this the tap stays dead
-    // and scrolling quietly stops being suppressed.
     if kind == TAP_DISABLED_BY_TIMEOUT || kind == TAP_DISABLED_BY_USER_INPUT {
         let tap = state.tap.load(Ordering::SeqCst);
         if !tap.is_null() {
@@ -291,10 +261,8 @@ mod tests {
         assert!(suppression.decide(true, trackpad(PHASE_BEGAN, 0), now));
         assert!(suppression.decide(true, trackpad(2, 0), now));
         assert!(suppression.decide(true, trackpad(4, 0), now));
-        // Momentum follows the fingers and belongs to the same stream.
         assert!(suppression.decide(false, trackpad(0, PHASE_BEGAN), now));
         assert!(suppression.decide(false, trackpad(0, 2), now));
-        // The end of the momentum is dropped too, then scrolling is the person's.
         assert!(suppression.decide(false, trackpad(0, MOMENTUM_ENDED), now));
         assert!(!suppression.decide(false, trackpad(PHASE_BEGAN, 0), now));
     }
@@ -320,7 +288,6 @@ mod tests {
         };
 
         assert!(suppression.decide(true, wheel, now));
-        // Nothing to swallow once the gesture is over.
         assert!(!suppression.decide(false, wheel, now));
     }
 
@@ -329,17 +296,26 @@ mod tests {
         let mut suppression = Suppression::default();
         let start = Instant::now();
         assert!(suppression.decide(true, trackpad(PHASE_BEGAN, 0), start));
-        // No "ended" arrives: the stream must not block scrolling forever.
-        let late = start + Duration::from_millis(1600);
+        let late = start + STALE_STREAM + Duration::from_millis(100);
         assert!(!suppression.decide(false, trackpad(2, 0), late));
         assert!(!suppression.decide(false, trackpad(2, 0), late));
+    }
+
+    #[test]
+    fn the_next_scroll_after_a_swipe_is_the_persons_again() {
+        let mut suppression = Suppression::default();
+        let start = Instant::now();
+        assert!(suppression.decide(true, trackpad(PHASE_BEGAN, 0), start));
+        assert!(suppression.decide(true, trackpad(2, 0), start));
+        assert!(!suppression.decide(false, trackpad(PHASE_BEGAN, 0), start));
+        assert!(!suppression.decide(false, trackpad(2, 0), start));
+        assert!(!suppression.decide(false, trackpad(4, 0), start));
     }
 
     #[test]
     fn a_scroll_that_started_before_the_swipe_stays_its_own() {
         let mut suppression = Suppression::default();
         let now = Instant::now();
-        // The person was already scrolling; the swipe interrupts it.
         assert!(!suppression.decide(false, trackpad(PHASE_BEGAN, 0), now));
         assert!(suppression.decide(true, trackpad(2, 0), now));
         assert!(suppression.decide(false, trackpad(4, 0), now));
