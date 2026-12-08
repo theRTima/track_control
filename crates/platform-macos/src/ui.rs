@@ -1,11 +1,5 @@
-// objc2 0.6 made most AppKit calls safe; the blocks are kept so the few calls
-// that are still unsafe read like the rest.
+// objc2 0.6 made most AppKit calls safe; the blocks are kept so the unsafe ones read alike.
 #![allow(unused_unsafe)]
-
-//! Menu bar item and settings window.
-//!
-//! AppKit is main-thread only, so everything here runs on the main thread; the
-//! gesture loop lives on a worker thread and shares [`Settings`] through `SHARED`.
 
 use std::cell::RefCell;
 use std::sync::{Arc, OnceLock};
@@ -27,8 +21,6 @@ use trackcontrol_core::types::{Action, Side};
 
 use crate::system;
 
-/// How the settings are persisted; the app decides (defaults + file). The menu
-/// bar icon travels with them because it lives in the same preferences.
 pub type Saver = Arc<dyn Fn(&Settings, bool) + Send + Sync>;
 
 struct SharedSettings {
@@ -51,8 +43,6 @@ fn read_settings<R>(body: impl FnOnce(&Settings) -> R) -> Option<R> {
     Some(body(&shared.settings.snapshot()))
 }
 
-/// Everything the window owns; kept in a thread-local because it is main-thread
-/// state, and rebuilt when the permission changes the window height.
 #[derive(Default)]
 struct Ui {
     status_item: Option<Retained<NSStatusItem>>,
@@ -60,9 +50,7 @@ struct Ui {
     popups: Vec<(Side, Retained<NSPopUpButton>)>,
     slider_value: Option<Retained<NSTextField>>,
     actions: Option<Retained<Actions>>,
-    /// Whether the menu bar icon is shown; UI state, not gesture config.
     icon_visible: bool,
-    /// What the status item ended up showing, for `--ui-check`.
     status_icon: String,
 }
 
@@ -201,9 +189,6 @@ impl AppDelegate {
     }
 }
 
-/// Builds the menu bar item and the settings window without running the app,
-/// and prints what came out. Used by `trackcontrol --ui-check`, since a headless
-/// session cannot look at the screen.
 pub fn check(settings: Settings, icon_visible: bool) {
     let _ = SHARED.set(Arc::new(SharedSettings {
         settings: Arc::new(SettingsHandle::new(settings)),
@@ -223,7 +208,6 @@ pub fn check(settings: Settings, icon_visible: bool) {
     println!("status item: {has_status_item}");
     let icon = UI.with(|ui| ui.borrow().status_icon.clone());
     println!("status icon: {icon}");
-    // What the button actually got, not only what the loader found.
     let on_button = UI.with(|ui| {
         let ui = ui.borrow();
         let item = ui.status_item.clone()?;
@@ -257,7 +241,6 @@ pub fn check(settings: Settings, icon_visible: bool) {
     }
     let zone = unsafe { built.slider_value.stringValue() };
     println!("edge zone label: {zone}");
-
 }
 pub fn start(settings: Arc<SettingsHandle>, icon_visible: bool, save: Saver) {
     let _ = SHARED.set(Arc::new(SharedSettings { settings, save }));
@@ -270,15 +253,12 @@ pub fn start(settings: Arc<SettingsHandle>, icon_visible: bool, save: Saver) {
     let actions = Actions::new(mtm);
     UI.with(|ui| ui.borrow_mut().actions = Some(actions.clone()));
 
-    // Nothing works without the permission, so it is asked for before the app
-    // starts: the window waits until the switch is on, and Quit ends it here.
     if !permission_gate(mtm) {
         eprintln!("track control: accessibility was declined, quitting");
         std::process::exit(0);
     }
     let delegate = AppDelegate::new(mtm);
     unsafe { app.setDelegate(Some(ProtocolObject::from_ref(&*delegate))) };
-    // Leak the delegate: NSApplication does not retain it.
     std::mem::forget(delegate);
 
     build_status_item(mtm, &actions);
@@ -291,10 +271,6 @@ pub fn start(settings: Arc<SettingsHandle>, icon_visible: bool, save: Saver) {
     unsafe { app.run() };
 }
 
-/// The app icon's glyph as a template image: macOS then tints it for the menu
-/// bar, so it stays readable in both appearances. `NSImage` finds
-/// `MenuBarIcon.png` and its `@2x` sibling inside the bundle's Resources; a bare
-/// `cargo run` has no bundle, which is what the symbol fallback is for.
 fn status_image() -> Option<Retained<NSImage>> {
     let name = NSString::from_str("MenuBarIcon");
     let image = unsafe { NSImage::imageNamed(&name) }?;
@@ -418,14 +394,10 @@ fn open_settings_window() {
     }
 }
 
-/// The window is the same height for everyone: the permission is asked for once,
-/// before the app starts, so there is nothing left to make room for.
 fn window_height() -> f64 {
     240.0
 }
 
-/// What the window owns, handed back to the caller so no `RefCell` borrow is
-/// held while AppKit allocates the controls.
 struct BuiltWindow {
     window: Retained<NSWindow>,
     popups: Vec<(Side, Retained<NSPopUpButton>)>,
@@ -452,7 +424,6 @@ fn build_settings_window(mtm: MainThreadMarker, actions: &Retained<Actions>) -> 
     let view = unsafe { NSView::initWithFrame(NSView::alloc(mtm), rect) };
     unsafe { window.setContentView(Some(&view)) };
 
-    // Header.
     let header = label(
         mtm,
         "Swipe with two fingers along the edge of the trackpad.",
@@ -464,7 +435,6 @@ fn build_settings_window(mtm: MainThreadMarker, actions: &Retained<Actions>) -> 
         view.addSubview(&header);
     }
 
-    // One row per edge.
     let mut popups: Vec<(Side, Retained<NSPopUpButton>)> = Vec::new();
     let mut y = height - 66.0;
     for side in Side::ALL {
@@ -495,7 +465,6 @@ fn build_settings_window(mtm: MainThreadMarker, actions: &Retained<Actions>) -> 
         y -= 30.0;
     }
 
-    // Edge zone.
     y -= 4.0;
     let zone_label = label(mtm, "Edge zone", 13.0);
     unsafe {
@@ -530,7 +499,6 @@ fn build_settings_window(mtm: MainThreadMarker, actions: &Retained<Actions>) -> 
     }
     let slider_value = value_label;
 
-    // Menu bar icon.
     y -= 34.0;
     let checkbox = unsafe {
         NSButton::checkboxWithTitle_target_action(
@@ -561,8 +529,6 @@ fn open_accessibility_pane() {
     }
 }
 
-/// Appends a line to the same file the app notes each launch in; an alert that
-/// never appears leaves no other trace.
 fn trace(line: &str) {
     use std::io::Write;
     let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
@@ -574,9 +540,6 @@ fn trace(line: &str) {
     }
 }
 
-/// The one thing the app cannot work without, asked for before anything else
-/// exists. Pressing Quit ends the app; once the switch is on it never appears
-/// again until the permission is taken away.
 fn permission_gate(mtm: MainThreadMarker) -> bool {
     if system::accessibility_granted() {
         return true;
@@ -643,9 +606,6 @@ fn permission_gate(mtm: MainThreadMarker) -> bool {
         view.addSubview(&quit);
     }
 
-    // A window only reaches the screen once the application has finished
-    // launching, and finishing it means running it: the timer stops the run loop
-    // the moment the switch is flipped in System Settings.
     let timer = unsafe {
         NSTimer::scheduledTimerWithTimeInterval_target_selector_userInfo_repeats(
             0.25,

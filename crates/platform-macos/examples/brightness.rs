@@ -1,7 +1,3 @@
-//! Drives display brightness through the platform, the way a swipe does, and
-//! reads the level back around it:
-//! `cargo run -p trackcontrol-platform-macos --example brightness -- 0.125`
-
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 

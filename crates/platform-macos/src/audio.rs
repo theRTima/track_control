@@ -1,9 +1,3 @@
-//! System output volume through CoreAudio.
-//!
-//! Used when Accessibility is not granted: the media keys are not available, so
-//! the level is written directly. The system HUD does not follow such a change,
-//! which is exactly why the keys are preferred when they can be used.
-
 use std::ffi::{c_uint, c_void};
 use std::ptr::null;
 
@@ -39,6 +33,7 @@ extern "C" {
     ) -> i32;
 }
 
+// kAudioObjectSystemObject, and the four-character codes CoreAudio selects on.
 const SYSTEM_OBJECT: u32 = 1;
 const SCOPE_GLOBAL: u32 = fourcc(b"glob");
 const SCOPE_OUTPUT: u32 = fourcc(b"outp");
@@ -109,13 +104,11 @@ fn write_scalar(device: u32, element: u32, value: f32) -> bool {
     }
 }
 
-/// Current level of the default output device, `0.0..=1.0`.
 pub fn volume() -> Option<f32> {
     let device = output_device()?;
     if let Some(value) = read_scalar(device, MAIN_ELEMENT) {
         return Some(value);
     }
-    // Devices that do not expose the master element report one per channel.
     let channels: Vec<f32> = (1..=2).filter_map(|element| read_scalar(device, element)).collect();
     if channels.is_empty() {
         None
@@ -124,7 +117,6 @@ pub fn volume() -> Option<f32> {
     }
 }
 
-/// Moves the level by whole steps out of sixteen, the way the keys would.
 pub fn adjust_volume(steps: i32) {
     let Some(device) = output_device() else {
         return;

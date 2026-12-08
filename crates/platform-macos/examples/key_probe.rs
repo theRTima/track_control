@@ -1,12 +1,3 @@
-//! Watches the system-defined key events this process posts.
-//!
-//! `cargo run -p trackcontrol-platform-macos --example key_probe`
-//!
-//! An event tap listens for `NX_SYSDEFINED` at the session level, the volume and
-//! illumination keys are posted through the same function the app uses, and every
-//! event the tap sees is printed with its subtype, data1, flags and timestamp —
-//! so the two can be compared field by field.
-
 use std::ffi::c_void;
 use std::ptr::null_mut;
 use std::sync::atomic::{AtomicUsize, Ordering};

@@ -1,6 +1,3 @@
-//! Writes the output level directly, without the media keys:
-//! `cargo run -p trackcontrol-platform-macos --example volume`
-
 use trackcontrol_platform_macos::audio;
 
 fn main() {

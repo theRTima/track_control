@@ -1,6 +1,3 @@
-//! Round-trips the `com.rtima.trackcontrol` defaults:
-//! `cargo run -p trackcontrol-platform-macos --example defaults`
-
 use trackcontrol_core::types::{Action, Side};
 use trackcontrol_platform_macos::defaults;
 
@@ -24,7 +21,6 @@ fn main() {
         readback.action(Side::Bottom)
     );
 
-    // Restore what was there before.
     settings.set_edge_zone(previous);
     settings.set_action(Side::Bottom, Action::Volume);
     defaults::save(&settings, icon_visible);

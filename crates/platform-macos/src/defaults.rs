@@ -1,6 +1,3 @@
-//! The `com.rtima.trackcontrol` user defaults: the keys the settings window
-//! writes and the gesture loop reads.
-
 use std::ffi::{c_char, c_double, c_void, CStr, CString};
 use std::sync::OnceLock;
 use std::ptr::null;
@@ -42,6 +39,7 @@ extern "C" {
     fn CFPreferencesAppSynchronize(application: CFStringRef) -> bool;
 }
 
+// kCFStringEncodingUTF8 and kCFNumberFloat64Type.
 const UTF8: u32 = 0x0800_0100;
 const NUMBER_FLOAT64: i32 = 6;
 
@@ -49,16 +47,12 @@ const DOMAIN: &str = "com.rtima.trackcontrol";
 const KEY_EDGE_ZONE: &str = "edgeZone";
 const KEY_MENU_ICON: &str = "showMenuBarIcon";
 
-/// A `CFString` for `value`, or `None` if it cannot be made. Nothing here may
-/// panic: the app is built with `panic = "abort"`, so an assert would kill it.
 fn cf(value: &str) -> Option<CFStringRef> {
     let c_string = CString::new(value).ok()?;
     let string = unsafe { CFStringCreateWithCString(null(), c_string.as_ptr(), UTF8) };
     (!string.is_null()).then_some(string)
 }
 
-/// The preferences domain, made once and kept: `CFPreferences` takes a string
-/// for every call, and making it per call leaked one for each load and save.
 fn domain() -> CFStringRef {
     static DOMAIN_REF: OnceLock<usize> = OnceLock::new();
     let address = *DOMAIN_REF.get_or_init(|| cf(DOMAIN).map_or(0, |string| string as usize));
@@ -114,8 +108,6 @@ unsafe fn copy_value(key: &str) -> Option<CFTypeRef> {
     (!value.is_null()).then_some(value)
 }
 
-/// Reads the domain; `None` when nothing was ever written to it.
-/// The menu bar icon is UI state, so it comes back separately.
 pub fn load() -> Option<(Settings, bool)> {
     let mut settings = Settings::default();
     let mut icon_visible = true;
@@ -203,7 +195,6 @@ fn set_bool(key: &str, value: bool) {
     }
 }
 
-/// Writes every value, then flushes the domain.
 pub fn save(settings: &Settings, icon_visible: bool) {
     set_double(KEY_EDGE_ZONE, settings.edge_zone() as f64);
     set_bool(KEY_MENU_ICON, icon_visible);

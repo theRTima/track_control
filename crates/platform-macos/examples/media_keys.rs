@@ -1,6 +1,3 @@
-//! Posts a media key, to check that the Accessibility path works:
-//! `cargo run -p trackcontrol-platform-macos --example media_keys -- down 2`
-
 use trackcontrol_platform_macos::system::{
     accessibility_granted, post_media_key, ILLUMINATION_DOWN, ILLUMINATION_UP, SOUND_DOWN, SOUND_UP,
 };
@@ -11,7 +8,6 @@ fn main() {
     let times: i32 = args.next().and_then(|n| n.parse().ok()).unwrap_or(1);
 
     if !accessibility_granted() {
-        // `post_media_key` no longer asks; the caller does, once.
         println!("accessibility: not granted, keys would be dropped by the system");
         return;
     }

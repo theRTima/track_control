@@ -1,14 +1,3 @@
-//! Contact frames from the private `MultitouchSupport.framework`, loaded at
-//! runtime with `dlopen`.
-//!
-//! The framework sees every multitouch surface the system has — the built-in
-//! trackpad and any Magic Trackpad paired over Bluetooth or plugged in — and this
-//! module listens to all of them. Devices come and go while the app runs, so the
-//! list is looked at again every two seconds and anything new is started.
-//!
-//! One device owns a swipe at a time: the one that put the fingers down keeps the
-//! gesture until they lift, so two trackpads cannot drive one recognizer at once.
-
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::ptr::null_mut;
 use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
@@ -19,8 +8,6 @@ use std::time::Duration;
 
 use trackcontrol_core::types::{Frame, TouchPoint};
 
-/// How often the device list is looked at again, for a trackpad that was asleep
-/// or paired after the app started.
 const RESCAN: Duration = Duration::from_secs(2);
 
 #[repr(C)]
@@ -37,7 +24,7 @@ pub struct MtVector {
     velocity: MtPoint,
 }
 
-/// Layout must match `MTTouch` in the framework.
+// Must match MTTouch in MultitouchSupport: the driver's bytes are read in place.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct MtTouch {
@@ -59,7 +46,7 @@ pub struct MtTouch {
     z_density: f32,
 }
 
-/// Contact states that mean "finger is on the surface".
+// MTTouchState 3 and 4: the finger is on the surface.
 const TOUCHING: [u32; 2] = [3, 4];
 
 type CreateListFn = unsafe extern "C" fn() -> *const c_void;
@@ -69,12 +56,10 @@ type StartFn = unsafe extern "C" fn(device: *mut c_void, unknown: i32) -> i32;
 type StopFn = unsafe extern "C" fn(device: *mut c_void) -> i32;
 type IsBuiltInFn = unsafe extern "C" fn(device: *mut c_void) -> bool;
 type IsRunningFn = unsafe extern "C" fn(device: *mut c_void) -> bool;
-/// `MTDeviceGetDeviceID` writes the id through the second argument and returns a
-/// status, like the other getters in the framework.
+// MTDeviceGetDeviceID writes the id through the out pointer and returns a status.
 type DeviceIdFn = unsafe extern "C" fn(device: *mut c_void, id: *mut u64) -> i32;
 
-/// `touches` is a raw pointer to an array of `MtTouch`; a typed pointer is not
-/// representable in a C convention callback.
+// A typed pointer cannot appear in a C-convention callback; cast inside instead.
 type FrameCallback = unsafe extern "C" fn(
     device: *mut c_void,
     touches: *mut c_void,
@@ -97,43 +82,30 @@ extern "C" {
 
 const RTLD_NOW: i32 = 0x2;
 
-/// A trackpad the framework reported.
 #[derive(Clone, Copy)]
 pub struct Device {
     pub id: i64,
     pub built_in: bool,
 }
 
-/// What the scanner should do with a device it found.
 enum Replacement {
-    /// Not seen before: start it.
     New,
-    /// An older object with the same id, no longer running.
     Replaces(*mut c_void),
 }
 
-/// Everything the scanner and the callback both need.
 struct Registry {
     devices: Vec<Device>,
-    /// The pointers behind `devices`, in the same order.
     pointers: Vec<*mut c_void>,
-    /// The arrays the devices came from: a device pointer only lives while its
-    /// array does, so each array is kept for as long as the app runs.
+    // A device pointer only lives while the array it came from does.
     arrays: Vec<*const c_void>,
-    /// The device whose gesture is in progress, if any, and when its last frame
-    /// arrived: a device that goes to sleep mid-swipe must not hold the gesture
-    /// for ever.
     active: *mut c_void,
     last_frame: std::time::Instant,
 }
 
-// The registry is touched by the scanner thread and by the driver's callback
-// thread; the framework calls them one after another.
 unsafe impl Send for Registry {}
 
 static REGISTRY: OnceLock<Mutex<Registry>> = OnceLock::new();
 
-/// The framework's entry points, kept so the scanner can call them again.
 struct Api {
     create_list: CreateListFn,
     register: RegisterFn,
@@ -145,8 +117,6 @@ struct Api {
 }
 
 impl Api {
-    /// Registers and starts every trackpad that is not running yet; returns how
-    /// many were added.
     fn scan(&self) -> usize {
         let list = unsafe { (self.create_list)() };
         if list.is_null() {
@@ -172,9 +142,6 @@ impl Api {
                 .map(|is_built_in| unsafe { is_built_in(pointer) })
                 .unwrap_or(true);
 
-            // Whether this device replaces one already known is decided under the
-            // lock; stopping the old one happens outside it, because the framework
-            // may wait for the callback, which takes the same lock.
             let replaced = match self.lookup(pointer, id) {
                 Some(Replacement::New) => None,
                 Some(Replacement::Replaces(old)) => Some(old),
@@ -201,8 +168,6 @@ impl Api {
                 describe(built_in)
             ));
 
-            // The device lives inside this array, so the array is kept for as long
-            // as the process runs: one reference for every device taken from it.
             unsafe { CFRetain(list) };
             if let Some(shared) = REGISTRY.get() {
                 let mut known = shared.lock().unwrap_or_else(|error| error.into_inner());
@@ -213,14 +178,10 @@ impl Api {
             }
         }
 
-        // The reference `MTDeviceCreateList` handed over; the devices hold their
-        // own.
         unsafe { CFRelease(list) };
         added
     }
 
-    /// `New` when the device should be started, `Replaces` when an older object
-    /// with the same id has to be stopped first, `None` when it is already known.
     fn lookup(&self, pointer: *mut c_void, id: i64) -> Option<Replacement> {
         let shared = REGISTRY.get()?;
         let known = shared.lock().unwrap_or_else(|error| error.into_inner());
@@ -230,9 +191,6 @@ impl Api {
         let Some(old) = known.devices.iter().position(|device| device.id == id) else {
             return Some(Replacement::New);
         };
-        // The framework hands out a fresh object on every scan for a device that
-        // has not changed; the one already registered is kept alive by its array
-        // and reports itself running.
         let running = self
             .is_running
             .map(|is_running| unsafe { is_running(known.pointers[old]) })
@@ -262,8 +220,6 @@ impl Api {
         let Some(shared) = REGISTRY.get() else {
             return;
         };
-        // Taken out under the lock and stopped outside it, for the same reason as
-        // above; the list is emptied so a second stop does nothing.
         let pointers = {
             let mut known = shared.lock().unwrap_or_else(|error| error.into_inner());
             known.active = null_mut();
@@ -290,7 +246,6 @@ pub struct Bridge {
 }
 
 impl Bridge {
-    /// Loads the framework and starts every trackpad it can see.
     pub fn start(sink: Sender<Frame>) -> Option<Self> {
         let path = CString::new(
             "/System/Library/PrivateFrameworks/MultitouchSupport.framework/MultitouchSupport",
@@ -332,8 +287,6 @@ impl Bridge {
             return None;
         }
 
-        // A Magic Trackpad can be asleep when the app starts and wake later, so
-        // the list is watched for as long as the app runs.
         let running = Arc::new(AtomicBool::new(true));
         let scanner = {
             let api = Arc::clone(&api);
@@ -358,7 +311,6 @@ impl Bridge {
         })
     }
 
-    /// The trackpads seen so far, built-in or external.
     pub fn devices(&self) -> Vec<Device> {
         REGISTRY
             .get()
@@ -373,15 +325,11 @@ impl Bridge {
         self.shutdown();
     }
 
-    /// Stops the scanner, then the devices, then the sink — in that order, and
-    /// only once however often it is called.
     fn shutdown(&mut self) {
         self.running.store(false, Ordering::SeqCst);
         if let Some(scanner) = self.scanner.take() {
             let _ = scanner.join();
         }
-        // The sink goes before the devices are stopped: a frame that arrives
-        // while they wind down then finds nothing to send to.
         let sink = SINK.swap(null_mut(), Ordering::SeqCst);
         self.api.stop_all();
         if !sink.is_null() {
@@ -396,10 +344,6 @@ impl Drop for Bridge {
     }
 }
 
-/// Decides whether a frame from `device` may go through. A device claims the
-/// gesture when nothing holds it, or when the device that held it has been quiet
-/// for a second — a trackpad can sleep in the middle of a swipe — and releases it
-/// when its fingers lift. Another device's frames are dropped until then.
 fn claim(
     active: &mut *mut c_void,
     last_frame: &mut std::time::Instant,
@@ -431,7 +375,6 @@ unsafe extern "C" fn frame_callback(
     _timestamp: f64,
     _frame: c_int,
 ) {
-    // Sent by value: no allocation on the driver's callback thread.
     let mut frame = Frame::default();
     if count > 0 && !touches.is_null() {
         let touches = touches as *const MtTouch;
@@ -447,8 +390,6 @@ unsafe extern "C" fn frame_callback(
         }
     }
 
-    // One gesture at a time: the device that put the fingers down keeps it until
-    // they lift, and the others are ignored meanwhile.
     if let Some(registry) = REGISTRY.get() {
         let mut registry = registry.lock().unwrap_or_else(|error| error.into_inner());
         let now = std::time::Instant::now();
@@ -529,8 +470,6 @@ mod tests {
         let (mut active, mut last) = (null_mut(), Instant::now());
         let start = Instant::now();
         assert!(claim(&mut active, &mut last, device(1), true, start));
-        // The pair went to sleep with a finger down; a second later the other one
-        // may take over.
         let later = start + Duration::from_millis(1200);
         assert!(claim(&mut active, &mut last, device(2), true, later));
         assert_eq!(active, device(2));

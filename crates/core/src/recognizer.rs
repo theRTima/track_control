@@ -1,22 +1,9 @@
-//! Recognises a two-finger swipe that starts on one of the four edges and
-//! travels along it.
-//!
-//! A pure state machine: it takes the contacts of one frame and returns the
-//! events that frame produced, which is what makes it testable without a
-//! trackpad.
-
 use crate::types::{Side, SwipeEvent, TouchPoint};
 
-/// Geometry of the gesture, in fractions of the touch surface.
 #[derive(Clone, Copy, Debug)]
 pub struct Tuning {
-    /// Both fingers must start within this distance from the edge.
     pub start_zone: f32,
-    /// At least one finger has to be this close to the edge; a scroll that
-    /// merely starts near an edge rarely touches it.
     pub edge_hug: f32,
-    /// How far the fingers may drift from the starting edge before the swipe
-    /// turns into an ordinary scroll.
     pub drift_limit: f32,
 }
 
@@ -36,8 +23,6 @@ pub struct Recognizer {
     active_side: Option<Side>,
     last_along: f32,
     anchor_perpendicular: f32,
-    /// After a gesture ends we ignore contacts until the fingers are lifted,
-    /// otherwise the tail of one swipe would immediately start another.
     waiting_for_release: bool,
 }
 
@@ -49,8 +34,6 @@ impl Recognizer {
         }
     }
 
-    /// Sets how close to an edge the fingers have to start. The hug distance is
-    /// half of the zone, which is the proportion the app has always used.
     pub fn set_edge_zone(&mut self, zone: f32) {
         self.tuning.start_zone = zone;
         self.tuning.edge_hug = zone / 2.0;
@@ -67,24 +50,18 @@ impl Recognizer {
         self.active_side.is_some()
     }
 
-    /// Feeds the contacts of one frame and returns the events it produced.
-    ///
-    /// `fingers` holds only the contacts that are actually touching.
     pub fn process(&mut self, fingers: &[TouchPoint]) -> Vec<SwipeEvent> {
         let mut events = Vec::with_capacity(1);
         self.process_into(fingers, &mut events);
         events
     }
 
-    /// Same as [`Recognizer::process`], but appends to `events`: the frame loop
-    /// keeps one buffer and never allocates while the fingers move.
     pub fn process_into(&mut self, fingers: &[TouchPoint], events: &mut Vec<SwipeEvent>) {
         if fingers.is_empty() {
             self.waiting_for_release = false;
             self.finish_into(events);
             return;
         }
-        // A finished gesture ignores the rest of its own frames until release.
         if self.waiting_for_release {
             return;
         }
@@ -140,8 +117,6 @@ impl Recognizer {
         events.push(SwipeEvent::Cancelled);
     }
 
-    /// Both fingers must sit in the zone of the same edge, and one of them must
-    /// hug the edge itself; the closest edge wins.
     fn common_edge(&self, first: TouchPoint, second: TouchPoint) -> Option<Side> {
         let a = self.nearest_edge(first)?;
         let b = self.nearest_edge(second)?;
@@ -170,7 +145,6 @@ impl Recognizer {
         best
     }
 
-    /// Position measured along the edge; growing values mean "increase".
     fn along(&self, side: Side, point: TouchPoint) -> f32 {
         match side {
             Side::Left | Side::Right => point.y,
@@ -178,7 +152,6 @@ impl Recognizer {
         }
     }
 
-    /// Position measured away from the edge.
     fn perpendicular(&self, side: Side, point: TouchPoint) -> f32 {
         match side {
             Side::Left => point.x,

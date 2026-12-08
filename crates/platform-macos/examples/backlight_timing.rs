@@ -1,6 +1,3 @@
-//! Posts keyboard-brightness steps the way a swipe does and times it:
-//! `cargo run -p trackcontrol-platform-macos --example backlight_timing -- -8`
-
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::Instant;

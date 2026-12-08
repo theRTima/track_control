@@ -1,5 +1,3 @@
-//! Display brightness, the system media keys, and the Accessibility check.
-
 use std::ffi::{c_char, c_void, CString};
 use std::sync::OnceLock;
 
@@ -55,13 +53,12 @@ const RTLD_NOW: i32 = 0x2;
 const NX_SYSTEM_DEFINED: u32 = 14;
 const HID_EVENT_TAP: u32 = 0;
 
-// Field numbers taken from the CGEvent an `NSEvent.otherEvent(type: .systemDefined)`
-// produces: subtype, data1 and data2 are not the public field names.
+// A system-defined key event keeps its payload in these undocumented fields.
 const FIELD_SUBTYPE: u32 = 83;
 const FIELD_DATA1: u32 = 149;
 const FIELD_DATA2: u32 = 150;
 
-/// Volume keys, as the Fn row presses them.
+// NX_KEYTYPE_SOUND_UP, SOUND_DOWN, ILLUMINATION_UP, ILLUMINATION_DOWN.
 pub const SOUND_UP: i32 = 0;
 pub const SOUND_DOWN: i32 = 1;
 pub const ILLUMINATION_UP: i32 = 21;
@@ -114,14 +111,10 @@ pub fn set_display_brightness(value: f32) {
     unsafe { (api.set)(display, value.clamp(0.0, 1.0)) };
 }
 
-/// Accessibility ("control other apps") permission: needed for the media keys
-/// and for the scroll event tap. Reading the trackpad and display brightness
-/// work without it.
 pub fn accessibility_granted() -> bool {
     unsafe { AXIsProcessTrusted() }
 }
 
-/// Asks macOS to show the "add Track Control to Accessibility" prompt.
 pub fn request_accessibility() {
     let keys = [unsafe { kAXTrustedCheckOptionPrompt }];
     let values = [unsafe { kCFBooleanTrue }];
@@ -144,11 +137,6 @@ pub fn request_accessibility() {
     }
 }
 
-/// The source every posted key comes from. A key event built without one drags
-/// the system through a setup it only does once per event, about ten milliseconds
-/// each — a swipe posts sixteen of them — while an event from a shared source
-/// costs nothing. This is the difference between a swipe that trails the finger
-/// and one that does not.
 fn event_source() -> *mut c_void {
     static SOURCE: OnceLock<usize> = OnceLock::new();
     *SOURCE.get_or_init(|| unsafe {
@@ -156,9 +144,6 @@ fn event_source() -> *mut c_void {
         if source.is_null() {
             return 0;
         }
-        // The first event built from a source pays for that setup — tens of
-        // milliseconds — so it is paid once here, at launch, on an event that is
-        // thrown away, and the first swipe does not see it.
         let warm = CGEventCreateKeyboardEvent(source, 0, true);
         if !warm.is_null() {
             CFRelease(warm as *const c_void);
@@ -167,10 +152,6 @@ fn event_source() -> *mut c_void {
     }) as *mut c_void
 }
 
-/// Pays the one-time costs of the event machinery — building an event from a
-/// source, and the first post to the tap — so the first swipe after launch is as
-/// quick as the ones after it. The event posted here is a null one, which the
-/// system ignores. Called when the platform is built.
 pub fn prepare_media_keys() {
     let source = event_source();
     if source.is_null() {
@@ -186,11 +167,6 @@ pub fn prepare_media_keys() {
     }
 }
 
-/// Posts one press and release of a system-defined key.
-///
-/// The permission is not checked here: a gesture presses the key up to sixteen
-/// times and `AXIsProcessTrusted` asks the system each time. Callers check once
-/// and use [`accessibility_granted`] for it.
 pub fn post_media_key(key: i32) {
     for down in [true, false] {
         let event = unsafe { CGEventCreateKeyboardEvent(event_source(), 0, down) };
@@ -210,4 +186,3 @@ pub fn post_media_key(key: i32) {
         }
     }
 }
-
